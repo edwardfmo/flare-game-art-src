@@ -29,8 +29,8 @@ tiled_path = output_path + "../../../../tiled/tilesheets/"
 os.makedirs(tiled_path, exist_ok=True)
 
 tileset_cols = 16
-tileset_rows = 18
-tileset_tiled_rows = 8
+tileset_rows = 27
+tileset_tiled_rows = 10
 tileset_tiled_water_rows = 4
 tileset_tiled_structures_rows = 4
 tileset_tiled_trees_rows = 4
@@ -50,7 +50,7 @@ tile_sheet = Image.new('RGBA', (tile_w * tileset_cols, tile_h * tileset_rows))
 
 tile_sheet_water_filename = mod_path + mod_image_path + "tileset_grassland_water.png"
 print("Writing tile sheet file: " + tile_sheet_water_filename)
-tile_sheet_water = Image.new('RGBA', (tile_w * tileset_cols, tile_h * 8))
+tile_sheet_water = Image.new('RGBA', (tile_w * tileset_cols, tile_h * 10))
 
 tile_sheet_tiled_filename = tiled_path + "grassland.png"
 print("Writing tile sheet file: " + tile_sheet_tiled_filename)
@@ -131,7 +131,7 @@ tile_filenames = sorted(glob.glob(output_path + "walls/*.png"))
 for i in range(0, len(tile_filenames)):
     tile = Image.open(tile_filenames[i])
 
-    if i == 24:
+    if i == 26:
         break
 
     tile_sheet.alpha_composite(tile, (target_x, target_y))
@@ -197,9 +197,9 @@ for i in range(0, len(tile_filenames)):
         target_y += tile_h
 
 # tent
-target_x = tile_w * 8
+target_x = tile_w * 10
 target_y = tile_h * 3
-tile_id = (tileset_cols * 4) + 8
+tile_id = (tileset_cols * 4) + 10
 
 tall_slices = 3
 tall_slice_w = int(tile_w/2)
@@ -251,9 +251,9 @@ for i in range(0, len(tile_filenames)):
                 target_y += tile_h
 
 # trunk
-target_x = tile_w * 12
+target_x = tile_w * 14
 target_y = tile_h * 3
-tile_id = (tileset_cols * 4) + 12
+tile_id = (tileset_cols * 4) + 14
 
 tile_filenames = sorted(glob.glob(output_path + "trunk/*.png"))
 
@@ -421,6 +421,8 @@ for i in range(0, len(tile_filenames)):
 
 
 # water walls
+# The blend renders 26-tile groups (markers at frames 27/53), but these splits are
+# deliberately kept at 24/48 to reproduce the atlas TheGame is already built against.
 target_x = 0
 target_y = 0
 tile_id = tileset_cols * 9
@@ -588,9 +590,9 @@ for i in range(0, len(tile_filenames)):
 
 # cabin
 target_x = 0
-target_y = tile_h * 8
+target_y = tile_h * 12
 tile_id = tileset_cols * 13
-tiled_y_offset = tile_h * 8
+tiled_y_offset = tile_h * 12
 
 tall_slices = 5
 tall_slice_w = int(tile_w/2)
@@ -644,9 +646,9 @@ for i in range(0, len(tile_filenames)):
 
 # temple entrance
 target_x = tile_w * 8
-target_y = tile_h * 8
+target_y = tile_h * 12
 tile_id = (tileset_cols * 13) + 8
-tiled_y_offset = tile_h * 8
+tiled_y_offset = tile_h * 12
 
 tall_slices = 8
 tall_slice_w = int(tile_w/2)
@@ -693,9 +695,9 @@ for i in range(0, len(tile_filenames)):
 
 # cave/mine exits
 target_x = 0
-target_y = tile_h * 10
+target_y = tile_h * 14
 tile_id = tileset_cols * 14
-tiled_y_offset = tile_h * 7
+tiled_y_offset = tile_h * 11
 
 tall_slices = 3
 tall_slice_w = int(tile_w/2)
@@ -749,9 +751,9 @@ for i in range(0, len(tile_filenames)):
 
 # temple entrance
 target_x = tile_w * 8
-target_y = tile_h * 10
+target_y = tile_h * 14
 tile_id = (tileset_cols * 14) + 8
-tiled_y_offset = tile_h * 7
+tiled_y_offset = tile_h * 11
 
 tall_slices = 8
 tall_slice_w = int(tile_w/2)
@@ -798,9 +800,9 @@ for i in range(0, len(tile_filenames)):
 
 # gum tree
 target_x = 0
-target_y = tile_h * 12
+target_y = tile_h * 16
 tile_id = tileset_cols * 15
-tiled_y_offset = tile_h * 11
+tiled_y_offset = tile_h * 15
 
 tile_filenames = sorted(glob.glob(output_path + "tree_gum/*.png"))
 
@@ -822,9 +824,9 @@ for i in range(0, len(tile_filenames)):
 
 # dead trees
 target_x = tile_w * 8
-target_y = tile_h * 11
+target_y = tile_h * 16
 tile_id = (tileset_cols * 15) + 4
-tiled_y_offset = tile_h * 11
+tiled_y_offset = tile_h * 16
 
 tile_filenames = sorted(glob.glob(output_path + "tree_dead/*.png"))
 
@@ -847,9 +849,9 @@ for i in range(0, len(tile_filenames)):
 
 # deciduous and coniferous trees 
 target_x = 0
-target_y = tile_h * 13
+target_y = tile_h * 18
 tile_id = (tileset_cols * 15) + 8
-tiled_y_offset = tile_h * 11
+tiled_y_offset = tile_h * 16
 
 tile_filenames = sorted(glob.glob(output_path + "tree_two/*.png"))
 
@@ -871,7 +873,7 @@ for i in range(0, len(tile_filenames)):
 
 # 2x2 (teleporter circle)
 target_x = 0
-target_y = tile_h * 15
+target_y = tile_h * 20
 tile_id = 264
 anim_id = 265
 anim_defs[anim_id] = []
@@ -912,7 +914,7 @@ for i in range(0, len(tile_filenames)):
 
 # rotten tower
 target_x = tile_w * 10
-target_y = tile_h * 15
+target_y = tile_h * 20
 tile_id = 296
 
 tower_tex_size = 1074
@@ -940,7 +942,7 @@ for i in range(0, len(tile_filenames)):
 
 # boss chest
 target_x = 0
-target_y = tile_h * 17
+target_y = tile_h * 8
 tile_id = 297
 
 tile_filenames = sorted(glob.glob(output_path + "../../common/output/boss_chest/*.png"))
@@ -962,6 +964,53 @@ for i in range(0, len(tile_filenames)):
         target_y += tile_h
 
 
+
+
+# walls, no water variant
+# 26-tile animation groups, matching the water_anim_frame markers in the blend file.
+# These are composited onto the sheets only; no tilesetdef entries are emitted.
+target_x = 0
+target_y = 0
+tiled_y_offset = tile_h * 8
+sheet_y_offset = tile_h * 23
+
+tile_filenames = sorted(glob.glob(output_path + "walls_no_water/*.png"))
+
+for i in range(0, len(tile_filenames)):
+    tile = Image.open(tile_filenames[i])
+
+    if i < 26:
+        continue
+
+    if i < 52:
+        tile_sheet_tiled.alpha_composite(tile, (target_x, target_y + tiled_y_offset))
+    elif i == 52:
+        target_x = 0
+        target_y = tile_h * 4
+
+    tile_sheet.alpha_composite(tile, (target_x, target_y + sheet_y_offset))
+
+    target_x += tile_w
+    if target_x >= (tile_w * tileset_cols):
+        target_x = 0
+        target_y += tile_h
+
+# slopes
+# The slope renders are two tiles wide, so these sit 8 per row.
+target_x = 0
+target_y = tile_h * 25
+
+tile_filenames = sorted(glob.glob(output_path + "walls_slopes/*.png"))
+
+for i in range(0, len(tile_filenames)):
+    tile = Image.open(tile_filenames[i])
+
+    tile_sheet.alpha_composite(tile, (target_x, target_y))
+
+    target_x += tile_w * 2
+    if target_x >= (tile_w * tileset_cols):
+        target_x = 0
+        target_y += tile_h
 
 
 # save the tilesheet files
