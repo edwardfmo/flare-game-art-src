@@ -1,5 +1,24 @@
-# Blender output
-**/output
+# Blender per-frame output and payload capture trees.
+# The globs cover every quality/variant suffix the tools emit:
+#   output, output_noblack, output_sd, output_noblack_sd
+#   payload, payload_noblack  (each holding hd/ and sd/ subtrees)
+# The trailing slashes are load-bearing: without them `payload_*` also matches
+# tools/payload_capture.py, payload_codec.py and payload_composite.py.
+**/output/
+**/output_*/
+**/payload/
+**/payload_*/
 **/cache_fluid*
 waveletNoiseTile.bin
+**/.discovery.json
 
+# Finished sheets and atlases collected by tools/publish_assets.py.
+# Everything below is re-creatable from the blends by tools/, and runs to
+# hundreds of megabytes, so it is deliberately not tracked.
+art_src_hd/assets/
+**/sheets/
+
+# Reduced-resolution (sd) atlases staged for the mod tree.
+**/images/tilesets/sd/
+**/tilesetdefs/sd/
+tiled/tilesheets/sd/
