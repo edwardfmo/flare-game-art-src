@@ -78,6 +78,8 @@ def main():
     ap.add_argument("--holdout", action="store_true",
                     help="restore RenderAll's body holdout masks; off by default")
     quality_mod.add_argument(ap)
+    ap.add_argument("--no-shadow", action="store_true",
+                    help="drop the contact shadow from the sprite")
     ap.add_argument("--batch", type=int, default=0, metavar="N",
                     help="render N animation frames per render; 0 disables")
     ap.add_argument("--force", action="store_true", help="re-render parts already finished")
@@ -92,7 +94,7 @@ def main():
             extra += [flag, val]
     for flag, on in (("--list", args.list), ("--colour-only", args.colour_only),
                      ("--only-visible", args.only_visible), ("--holdout", args.holdout),
-                     ("--force", args.force)):
+                     ("--no-shadow", args.no_shadow), ("--force", args.force)):
         if on:
             extra.append(flag)
 

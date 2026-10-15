@@ -8,6 +8,8 @@
 **/output_*/
 **/payload/
 **/payload_*/
+__pycache__/
+*.pyc
 **/cache_fluid*
 waveletNoiseTile.bin
 **/.discovery.json

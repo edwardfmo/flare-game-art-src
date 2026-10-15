@@ -150,21 +150,22 @@ def shifted_action(action, offset, cache):
 def render_strips(scene, batch_n, n_frames, path_for):
     """Render one direction, either frame by frame or batch_n at a time.
 
-    A strip's slot k is posed k frames ahead, so sitting the scene on frame
-    start + c*batch_n makes the strip show exactly that chunk of the take.
+    A strip's slot k is posed k frames ahead, so a scene sitting on frame
+    start + c*batch_n shows exactly chunk c of the take. The chunks are walked
+    with frame_step inside a single render call rather than one call each:
+    bpy.ops.render.render carries a fixed per-invocation cost, and paying it
+    per chunk instead of per direction wiped out the entire saving - a batched
+    part measured slower than an unbatched one.
     """
-    if not batch_n:
-        scene.render.filepath = path_for(0)
-        bpy.ops.render.render(animation=True)
-        return
-    start, end = scene.frame_start, scene.frame_end
+    start, end, step = scene.frame_start, scene.frame_end, scene.frame_step
+    scene.render.filepath = path_for()
     try:
-        for chunk in range(n_frames // batch_n):
-            scene.frame_start = scene.frame_end = start + chunk * batch_n
-            scene.render.filepath = path_for(chunk)
-            bpy.ops.render.render(animation=True)
+        if batch_n:
+            scene.frame_step = batch_n
+            scene.frame_end = start + (n_frames // batch_n - 1) * batch_n
+        bpy.ops.render.render(animation=True)
     finally:
-        scene.frame_start, scene.frame_end = start, end
+        scene.frame_start, scene.frame_end, scene.frame_step = start, end, step
 
 
 def build_pose_slots(scene, armatures, n_slots):
@@ -193,23 +194,39 @@ def build_pose_slots(scene, armatures, n_slots):
     return slots, rest
 
 
-def widen_ground(skip_names, reach):
-    """Stretch flat catcher planes so the whole strip stands on them.
+def flat_catchers(skip_names):
+    """Visible, perfectly flat meshes outside the equipment sets.
 
-    heroine.blend catches contact shadows on a 20x20 plane at the origin, but
-    clones sit up to `reach` away and would otherwise fall off it and lose
-    their shadow entirely - which also costs coverage wherever that shadow is
-    opaque. The Shadow material is shader-driven with no UVs, so scaling the
-    plane changes nothing but its extent; cloning it per slot would instead
-    stack 32 coplanar copies and z-fight.
+    That is the shadow catcher: heroine.blend and hero.blend each carry a
+    20x20 plane at the origin whose material mixes Holdout with a diffuse
+    shade, so it contributes the contact shadow under the sprite and nothing
+    else. Identified by geometry rather than by name so neither blend needs a
+    hard-coded object.
     """
-    widened = []
+    found = []
     for ob in bpy.data.objects:
         if ob.type != 'MESH' or ob.name in skip_names or ob.hide_render:
             continue
         box = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
         if max(v.z for v in box) - min(v.z for v in box) > 1e-6:
             continue
+        found.append(ob)
+    return found
+
+
+def widen_ground(catchers, reach):
+    """Stretch the catcher planes so the whole strip stands on them.
+
+    Clones sit up to `reach` from the origin and would otherwise fall off the
+    plane and lose their shadow - which also costs coverage wherever that
+    shadow is opaque. The Shadow material is shader-driven with no UVs, so
+    scaling changes nothing but extent; cloning the plane per slot would
+    instead stack coplanar copies and z-fight. Widening does feed back a
+    little extra bounce light, so a strip that already fits is preferable.
+    """
+    widened = []
+    for ob in catchers:
+        box = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
         half = max(max(v.x for v in box) - min(v.x for v in box),
                    max(v.y for v in box) - min(v.y for v in box)) / 2.0
         if half <= 0.0 or half >= reach:
@@ -269,6 +286,9 @@ def parse_args():
     p.add_argument("--keep-payload-frames", action="store_true")
     p.add_argument("--resolution-divisor", type=int, default=1,
                    help="render at 1/N the authored resolution")
+    p.add_argument("--no-shadow", action="store_true",
+                   help="hide the ground shadow catcher, dropping the contact "
+                        "shadow from the sprite")
     p.add_argument("--batch", type=int, default=0, metavar="N",
                    help="render N animation frames side by side per render; "
                         "0 disables. N must divide the frame count")
@@ -480,6 +500,18 @@ def main():
         if batch_n < 1 or n_frames % batch_n:
             raise SystemExit("--batch %d does not divide the %d frames"
                              % (batch_n, n_frames))
+    skip_names = {o.name
+                  for col in (bpy.data.collections.get("sets"),
+                              bpy.data.collections.get("masks")) if col
+                  for o in col.all_objects}
+    catchers = flat_catchers(skip_names)
+    if args.no_shadow:
+        for ob in catchers:
+            ob.hide_render = True
+        print("   no-shadow: hid %s" % (", ".join(o.name for o in catchers) or "nothing"),
+              flush=True)
+        catchers = []
+
     if batch_n:
         for b in dir_bases:
             tiling_axis(b)
@@ -487,14 +519,10 @@ def main():
                     if o.type == 'ARMATURE' and o.animation_data
                     and o.animation_data.action]
         slots, arm_rest = build_pose_slots(scene, animated, batch_n)
-        skip = {o.name
-                for col in (bpy.data.collections.get("sets"),
-                            bpy.data.collections.get("masks")) if col
-                for o in col.all_objects}
         # Half the strip's world width: exactly the span the clones occupy.
         # Anything a pose overhangs beyond its own cell overhangs in a
         # single-frame render too, so it needs no extra plane.
-        ground = widen_ground(skip, (batch_n / 2.0) * cell)
+        ground = widen_ground(catchers, (batch_n / 2.0) * cell)
         scene.render.resolution_x = res_x * batch_n
         camera.data.ortho_scale = cell * batch_n
         # ortho_scale fits the wider axis, so view height - and with it
@@ -603,7 +631,7 @@ def main():
                 ims.color_mode = 'RGBA'
                 ims.color_depth = '8'
                 render_strips(scene, batch_n, n_frames,
-                              lambda c, d=d: os.path.join(cdir, "%d_%02d_" % (d, c)))
+                              lambda d=d: os.path.join(cdir, "%d_" % d))
 
             if args.colour_only:
                 continue
@@ -624,7 +652,7 @@ def main():
                         ng.links.remove(link)
                 ng.links.new(comb.outputs[0], go.inputs[0])
                 render_strips(scene, batch_n, n_frames,
-                              lambda c, d=d: os.path.join(pdir, "%d_%02d_" % (d, c)))
+                              lambda d=d: os.path.join(pdir, "%d_" % d))
                 bpy.data.node_groups.remove(ng)
 
         colour_files = sorted(glob.glob(os.path.join(cdir, "*.png")))

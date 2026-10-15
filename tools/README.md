@@ -168,10 +168,18 @@ rendered into `output_sd` first.
 
 ```bash
 python3 tools/build_character_sheets.py --character heroine --batch 4
+python3 tools/build_character_sheets.py --character heroine --batch 32 --no-shadow
 ```
 
 Renders N animation frames side by side in one render instead of one at a
-time. Off by default.
+time. Off by default. `--no-shadow` hides the ground shadow catcher, dropping
+the contact shadow from the sprite; it is detected by geometry (a visible,
+perfectly flat mesh outside the equipment sets) rather than by name.
+
+The chunks are walked with `frame_step` inside one render call per direction.
+Calling the render operator once per chunk instead costs enough per invocation
+to erase the entire saving - a batched part measured *slower* than an unbatched
+one until that was fixed.
 
 **Per-frame cost is almost entirely fixed overhead, not pixel work.** An empty
 128x128 frame still costs 1246 ms against 1902 ms for one with a character in
@@ -199,29 +207,38 @@ screen-right the moment the rig turns.
 26.113371 at every strip length - and the capture asserts it rather than
 trusting it.
 
-#### What it costs
+#### What it costs, and why `--no-shadow` changes the answer
 
-Batched output is very close to, but not bit-identical to, per-frame output.
-Against the per-frame sheet for `default_chest` at `--batch 4`:
+Batched output is close to, but not bit-identical to, per-frame output, and the
+gap grows with N. Measured on `default_chest` with `--no-shadow`, against the
+unbatched render of the same settings:
 
-| | agreement |
-|---|---|
-| coverage | 0.27% of texels differ |
-| height | 98.99% identical, mean 0.1 mm, p99.9 one 1 mm quantum |
-| normal | 97.45% identical, p99.9 within 4/255 |
-| colour | 74.3% identical, mean 0.36/255, max 24/255 |
+| N | time | speedup | coverage diff | height p99.9 | normal p99.9 | colour mean |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 588 s | 1.0x | - | - | - | - |
+| 4 | 169 s | 3.5x | 15 texels | 1 mm | 4/255 | 0.48/255 |
+| 8 | 78 s | 7.6x | 15 texels | 1 mm | 4/255 | 0.91/255 |
+| 16 | 36 s | 16.1x | 14 texels | 1 mm | 4/255 | 1.44/255 |
+| 32 | 21 s | 28.1x | 15 texels | 1 mm | 4/255 | 1.91/255 |
 
-Neighbours do **not** contaminate each other: rendering a strip with the other
-slots hidden changes the cell by 2 pixels at delta 1. The residual is the TAA
+**Coverage does not degrade with N** - it sits at ~15 texels of 36 358, or
+0.04%, whether the strip holds 4 subjects or 32. Height stays within one 1 mm
+quantum at p99.9 at every N, and the normal within 4/255. What does grow is the
+shading: mean colour deviation over opaque body texels roughly doubles for each
+doubling of N, reaching 1.9/255 at N=32.
+
+Neighbours do not contaminate each other - rendering a strip with the other
+slots hidden changes a cell by 2 pixels at delta 1. The residual is the TAA
 jitter sequence changing with canvas width, which shifts sub-pixel coverage at
-silhouettes. It grows with N.
+silhouettes.
 
-**The shadow catcher bounds the useful N.** `ShadowPlane` is 20x20 at the
+**The shadow catcher is what really bounds N.** `ShadowPlane` is 20x20 at the
 origin, so a strip wider than that drops clones off it and they lose their
-contact shadow - at `--batch 32` that cost 1% of coverage, concentrated in the
-frames whose shadow is opaque. The capture widens any flat catcher plane to the
-strip's span, but widening also feeds back a little extra bounce light, so
-prefer a strip that already fits: N <= 4 needs no widening at all here.
+contact shadow entirely - at `--batch 32` that alone cost 1% of coverage,
+concentrated in the frames whose shadow is opaque. widen_ground() stretches it
+to fit, but widening feeds a little extra bounce light back into the sprite.
+With `--no-shadow` the plane is hidden outright and the constraint disappears,
+which is why high N is only really advisable together with it.
 
 ### Colour must use the blend's own grade
 
