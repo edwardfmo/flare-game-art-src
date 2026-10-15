@@ -164,6 +164,65 @@ guarantees a reduced build reads no full-resolution tree.
 plain SD one does not**: a plain SD tileset build needs those nine frames
 rendered into `output_sd` first.
 
+### Batched rendering (`--batch N`)
+
+```bash
+python3 tools/build_character_sheets.py --character heroine --batch 4
+```
+
+Renders N animation frames side by side in one render instead of one at a
+time. Off by default.
+
+**Per-frame cost is almost entirely fixed overhead, not pixel work.** An empty
+128x128 frame still costs 1246 ms against 1902 ms for one with a character in
+it, and an extra posed armature adds 3 ms. That is also why SD renders no
+faster than HD. Measured on heroine `default_chest`:
+
+| strip | canvas | ms/frame | ms/subject | speedup |
+|---|---|---:|---:|---:|
+| 1 | 128x128 | 1902 | 1902 | 1.00x |
+| 4 | 512x128 | 1927 | 482 | 3.95x |
+| 8 | 1024x128 | 1965 | 246 | 7.74x |
+| 16 | 2048x128 | 1941 | 121 | 15.68x |
+| 32 | 4096x128 | 1996 | 62 | 30.49x |
+
+Clones tile along **the camera's right vector**, which is the only usable axis:
+it carries no world Z, so each clone keeps the height the payload reads, and as
+a camera basis vector it is perpendicular to the view direction, so no clone is
+pushed through a clip plane. Screen-up fails both tests - it tilts world Z by
+0.866 per unit and drives clones 0.866 toward the camera, which silently
+clipped whole rows of a square grid. The axis is taken **per direction**,
+because RenderPlatform orbits the camera: a single captured axis stops being
+screen-right the moment the rig turns.
+
+`ortho_scale` and width scale together, so `texels_per_bu` is unchanged -
+26.113371 at every strip length - and the capture asserts it rather than
+trusting it.
+
+#### What it costs
+
+Batched output is very close to, but not bit-identical to, per-frame output.
+Against the per-frame sheet for `default_chest` at `--batch 4`:
+
+| | agreement |
+|---|---|
+| coverage | 0.27% of texels differ |
+| height | 98.99% identical, mean 0.1 mm, p99.9 one 1 mm quantum |
+| normal | 97.45% identical, p99.9 within 4/255 |
+| colour | 74.3% identical, mean 0.36/255, max 24/255 |
+
+Neighbours do **not** contaminate each other: rendering a strip with the other
+slots hidden changes the cell by 2 pixels at delta 1. The residual is the TAA
+jitter sequence changing with canvas width, which shifts sub-pixel coverage at
+silhouettes. It grows with N.
+
+**The shadow catcher bounds the useful N.** `ShadowPlane` is 20x20 at the
+origin, so a strip wider than that drops clones off it and they lose their
+contact shadow - at `--batch 32` that cost 1% of coverage, concentrated in the
+frames whose shadow is opaque. The capture widens any flat catcher plane to the
+strip's span, but widening also feeds back a little extra bounce light, so
+prefer a strip that already fits: N <= 4 needs no widening at all here.
+
 ### Colour must use the blend's own grade
 
 `hero.blend` and `heroine.blend` ship `view_transform = 'Raw'`. Forcing

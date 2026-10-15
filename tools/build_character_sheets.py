@@ -78,12 +78,15 @@ def main():
     ap.add_argument("--holdout", action="store_true",
                     help="restore RenderAll's body holdout masks; off by default")
     quality_mod.add_argument(ap)
+    ap.add_argument("--batch", type=int, default=0, metavar="N",
+                    help="render N animation frames per render; 0 disables")
     ap.add_argument("--force", action="store_true", help="re-render parts already finished")
     args = ap.parse_args()
 
     div = quality_mod.divisor(args.quality)
     extra = []
     for flag, val in (("--parts", args.parts),
+                      ("--batch", str(args.batch) if args.batch else None),
                       ("--resolution-divisor", str(div) if div > 1 else None)):
         if val:
             extra += [flag, val]
