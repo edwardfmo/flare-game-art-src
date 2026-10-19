@@ -94,6 +94,23 @@ def load_discovery(refresh=False):
     return json.load(open(DISCOVERY))
 
 
+# Trees that hold shared inputs rather than an atlas of their own. Every
+# tileset but `common` reads the teleporter out of teleport/ with a literal
+# "../../teleport/output/", and teleport has no createTilesheets.py, so no
+# tileset's own colour stage ever fills it. At HD that went unnoticed because
+# the frames were already on disk; at any other quality the atlas silently
+# loses those tiles, so the colour stage renders them alongside its own.
+SHARED_TREES = ("teleport", "common")
+
+
+def shared_blends(disc):
+    roots = tuple(os.path.join(TILESETS, t) + os.sep for t in SHARED_TREES)
+    out = [e for e in disc["entries"]
+           if "error" not in e and not e.get("external") and e.get("camera")
+           and e["blend"].startswith(roots)]
+    return sorted(out, key=lambda e: e["blend"])
+
+
 def blends_for(disc, tileset):
     """Renderable blends of one tileset: inside the repo, with a camera."""
     root = os.path.join(TILESETS, tileset) + os.sep
@@ -128,13 +145,31 @@ def colour_dir_for(entry, quality):
 
 def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
     entries = blends_for(disc, tileset)
+    seen = {e["blend"] for e in entries}
+    entries = entries + [e for e in shared_blends(disc) if e["blend"] not in seen]
     div = quality_mod.divisor(quality)
     for i, e in enumerate(entries, 1):
         want = expected_frames(e)
         cdir = colour_dir_for(e, quality)
+        rel = os.path.relpath(e["blend"], REPO)
+        if quality != "hd":
+            # Two blends render into directories with no `output*` component
+            # (cave/outwatertiled, snow/out_props), so the quality rewrite
+            # cannot separate them and an SD pass would overwrite the HD
+            # frames in place. Neither is referenced by any createTilesheets.py
+            # - they are orphans - so refusing them costs nothing, whereas
+            # rendering them would silently corrupt the HD set.
+            if os.path.normpath(cdir) == quality_mod.base_output_dir(e["output_dir"]):
+                print("   SKIP %s (output dir %r cannot be separated by quality)"
+                      % (rel, os.path.basename(cdir)), flush=True)
+                continue
+            rx, ry = e.get("resolution", [0, 0])
+            if rx % div or ry % div:
+                print("   SKIP %s (%dx%d is not divisible by %d)"
+                      % (rel, rx, ry, div), flush=True)
+                continue
         have = len([f for f in os.listdir(cdir)
                     if f.lower().endswith(".png")]) if os.path.isdir(cdir) else 0
-        rel = os.path.relpath(e["blend"], REPO)
         if have >= want and not force:
             print("   SKIP %s (%d frames)" % (rel, have), flush=True)
             continue
@@ -153,6 +188,15 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
         if proc.returncode != 0:
             print(proc.stdout[-1500:]); print(proc.stderr[-1500:])
             raise SystemExit("colour render failed for %s" % rel)
+    if quality != "hd":
+        # The atlas is assembled by the log stage, which runs the script through
+        # the quality rewrite. Running the original here would read the
+        # full-resolution `output/` tree and write a full-resolution atlas over
+        # the reduced one - and for a tileset never rendered at HD it simply
+        # fails on a missing frame.
+        print("   createTilesheets.py deferred to the log stage (%s rewrite)" % quality,
+              flush=True)
+        return
     script = os.path.join(TILESETS, tileset, "createTilesheets.py")
     print("   createTilesheets.py", flush=True)
     proc = subprocess.run([sys.executable, "createTilesheets.py"],
