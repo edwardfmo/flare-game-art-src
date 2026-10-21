@@ -20,14 +20,15 @@ TILE_H_HD = 384
 _PATH_REWRITES = (
     (r'^output_path = sys\.path\[0\] \+ "/output/"',
      'output_path = sys.path[0] + "/output_%s/"'),
-    (r'^mod_image_path = "images/tilesets/"',
-     'mod_image_path = "images/tilesets/%s/"'),
-    (r'^mod_tilesetdef_path = "tilesetdefs/"',
-     'mod_tilesetdef_path = "tilesetdefs/%s/"'),
-    (r'^tiled_path = output_path \+ "\.\./\.\./\.\./\.\./tiled/tilesheets/"',
-     'tiled_path = output_path + "../../../../tiled/tilesheets/%s/"'),
 )
 
+# The mod-tree paths are rewritten as bare literals rather than by assignment,
+# because the scripts do not consistently go through their own variables:
+# five of six write the tilesetdef with a hardcoded
+# `mod_path + 'tilesetdefs/tileset_<name>.txt'`, so patching
+# mod_tilesetdef_path alone created an empty tilesetdefs/<q>/ and quietly
+# overwrote the full-resolution definition with reduced coordinates.
+_LITERAL_REWRITES = ("tilesetdefs/", "images/tilesets/")
 
 def divisor(quality):
     if quality not in QUALITIES:
@@ -95,6 +96,8 @@ def rewrite_tilesheet_source(src, quality):
     # sys.path[0]. Left alone they feed full-size frames into a reduced atlas,
     # and the payload composite then fails on a 3x shape mismatch.
     out = re.sub(r'(\.\./\.\./[A-Za-z0-9_]+/)output/', r'\1output_%s/' % quality, out)
+    for literal in _LITERAL_REWRITES:
+        out = out.replace(literal, literal + quality + "/")
     for name, hd in (("tile_w", TILE_W_HD), ("tile_h", TILE_H_HD)):
         pat = r'^%s = %d$' % (name, hd)
         out, n = re.subn(pat, "%s = %d" % (name, scale(hd, quality)), out,
@@ -105,4 +108,10 @@ def rewrite_tilesheet_source(src, quality):
     if "/output/" in out:
         raise SystemExit("a literal \"/output/\" survives the %s rewrite; it would read "
                          "full-resolution frames into a reduced atlas" % quality)
+    for literal in _LITERAL_REWRITES:
+        stray = re.search(re.escape(literal) + r'(?!' + re.escape(quality) + r'/)', out)
+        if stray:
+            raise SystemExit("a literal %r survives the %s rewrite; it would write a "
+                             "reduced atlas or tilesetdef over the full-resolution one"
+                             % (literal, quality))
     return out
