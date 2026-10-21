@@ -128,6 +128,24 @@ Two paths deliberately stay put on HD. `mod_data/core/images/tilesets/` and
 `tilesetdefs/` are what Flare actually loads, so HD writes there unchanged and
 only SD nests into an `sd/` subfolder.
 
+**`filter_size` must move with the divisor too.** It is expressed in pixels,
+so it does not scale with the render: at 1/N a feature N pixels wide collapses
+to one pixel while the reconstruction filter stays 1.5, three times too wide.
+That smears thin geometry below the 128 alpha cutoff which *defines* coverage,
+so the feature is still visible in colour but vanishes from the coverage mask -
+and with it from the `_h` payload. The heroine longsword blade kept only 63% of
+its length at 1/3 before the filter was divided, and 99% after:
+
+| render | filter | opaque blade extent |
+|---|---:|---:|
+| 384, filter 1.5 | 1.5 | 84.4 px (28.1 at 1/3) |
+| 128, filter 1.5 | 1.5 | 17.8 px |
+| 128, filter 0.5 | 0.5 | 27.8 px |
+
+Solid parts barely notice - a chest loses 2% - because the effect is confined
+to features about one texel wide. Thin art is where it bites: blades, fences,
+chains, foliage.
+
 **`screen_px_per_texel` moves with the divisor, and that is load-bearing.** A
 texel covers N screen pixels at 1/N, so the height equation carries `spt = N`;
 leave it at 1.0 and every height bakes at 1/N of its true value, silently. This

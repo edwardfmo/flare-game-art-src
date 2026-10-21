@@ -236,6 +236,11 @@ def main():
                 raise SystemExit("%s is %d, which the divisor %d does not divide exactly"
                                  % (axis, value, div))
             setattr(scene.render, axis, value // div)
+    if div > 1:
+        # Same pixel-units trap as the resolution: an unscaled 1.5 px filter is
+        # N times too wide at 1/N and thins fences, chains and foliage out of
+        # the coverage mask.
+        scene.render.filter_size = scene.render.filter_size / div
     # A texel now spans `div` screen pixels; carrying that here is what keeps
     # the height equation's three factors from silently cancelling.
     screen_px_per_texel = args.screen_px_per_texel * div

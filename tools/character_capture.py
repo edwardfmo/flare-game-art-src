@@ -450,6 +450,13 @@ def main():
             raise SystemExit("%dx%d does not divide by %d exactly" % (rx, ry, div))
         scene.render.resolution_x, scene.render.resolution_y = rx // div, ry // div
         scene.render.resolution_percentage = 100
+        # filter_size is in pixels, so it does not scale with the render. At
+        # 1/N a feature N pixels wide collapses to one pixel while the filter
+        # stays 1.5, smearing thin geometry below the 128 alpha cutoff that
+        # defines coverage: the heroine longsword blade kept only 63% of its
+        # length at 1/3. Dividing the filter holds the filter-to-feature ratio
+        # fixed and restores 99%.
+        scene.render.filter_size = scene.render.filter_size / div
     res_x = int(scene.render.resolution_x * scene.render.resolution_percentage / 100)
     res_y = int(scene.render.resolution_y * scene.render.resolution_percentage / 100)
     n_frames = scene.frame_end - scene.frame_start + 1

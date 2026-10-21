@@ -179,6 +179,10 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
                 "d=%d\n"
                 "assert s.render.resolution_x %% d == 0 and s.render.resolution_y %% d == 0, 'resolution not divisible by %%d' %% d\n"
                 "s.render.resolution_x//=d; s.render.resolution_y//=d\n"
+                # filter_size is in pixels and does not scale with the render,
+                # so at 1/N it is N times too wide and smears thin geometry -
+                # fences, chains, grass - below the 128 alpha cutoff.
+                "s.render.filter_size/=d\n"
                 "s.render.filepath=%r\n"
                 "os.makedirs(%r, exist_ok=True)\n"
                 "bpy.ops.render.render(animation=True)") % (div, cdir + os.sep, cdir)
