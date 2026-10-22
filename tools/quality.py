@@ -28,7 +28,7 @@ _PATH_REWRITES = (
 # `mod_path + 'tilesetdefs/tileset_<name>.txt'`, so patching
 # mod_tilesetdef_path alone created an empty tilesetdefs/<q>/ and quietly
 # overwrote the full-resolution definition with reduced coordinates.
-_LITERAL_REWRITES = ("tilesetdefs/", "images/tilesets/")
+_LITERAL_REWRITES = ("tilesetdefs/", "images/tilesets/", "tiled/tilesheets/")
 
 def divisor(quality):
     if quality not in QUALITIES:
