@@ -29,6 +29,7 @@ from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import payload_codec as codec  # noqa: E402
+import resolve_textures  # noqa: E402
 
 DIRECTIONS = 8
 ROLL_EPS = 1e-4
@@ -426,6 +427,7 @@ def main():
     scene = bpy.data.scenes[0]
     view_layer = scene.view_layers[0]
     camera = scene.camera
+    resolve_textures.resolve()
     char = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
     parts = enumerate_parts(scene, args.only_visible)
 

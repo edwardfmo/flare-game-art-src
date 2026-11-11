@@ -18,6 +18,7 @@ from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quality as quality_mod  # noqa: E402
+import resolve_textures  # noqa: E402
 
 ROLL_EPS = 1e-4
 
@@ -223,6 +224,8 @@ def main():
     camera = scene.camera
     if camera is None:
         raise SystemExit("scene has no camera")
+
+    resolve_textures.resolve()
 
     key = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
     payload_dir = os.path.join(args.out, key)

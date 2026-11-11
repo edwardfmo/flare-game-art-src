@@ -174,7 +174,9 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
             print("   SKIP %s (%d frames)" % (rel, have), flush=True)
             continue
         print("   RENDER %s (%d frames, %s)" % (rel, want, quality), flush=True)
-        expr = ("import bpy,os\n"
+        expr = ("import bpy,os,sys\n"
+                "sys.path.insert(0,%r)\n" % TOOLS +
+                "import resolve_textures; resolve_textures.resolve()\n"
                 "s=bpy.context.scene\n"
                 "d=%d\n"
                 "assert s.render.resolution_x %% d == 0 and s.render.resolution_y %% d == 0, 'resolution not divisible by %%d' %% d\n"

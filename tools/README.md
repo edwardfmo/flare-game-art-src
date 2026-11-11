@@ -615,6 +615,27 @@ payload is aligned with the colour atlas.
 
 ## Known gotchas
 
+**Many blends point at textures on the authors' machines.** 47 of them
+reference 98 image files by absolute path - `/home/justin/...`,
+`/home/sintel/...`, `/Users/clintbellanger/...`, `C:/Projects/...`. The files
+are committed here; only the recorded paths are wrong, so Blender substitutes
+the magenta missing-texture colour.
+
+This hid for as long as the committed atlases were the ones the original
+authors rendered. Rendering them here surfaced it: the snow rocks came out
+magenta across 1.8% of `tileset_snowplains`, 2.7% of `_water` and 4.0% of
+`_ice`. `resolve_textures.py` repoints every missing image at a same-named file,
+searching nearest-to-the-blend first so a stray duplicate elsewhere cannot win,
+and runs before every colour, payload and character render.
+
+Check any new output with a magenta scan rather than by eye - at tile scale a
+few hundred magenta texels are easy to miss:
+
+```python
+mag = (a[...,3] >= 128) & (a[...,0] > 200) & (a[...,2] > 200) & (a[...,1] < 80)
+```
+
+
 **`cave/renderAll.py` renders nothing.** It calls `--python-text Render` on all
 13 cave blends and not one has that text block — only 56 of 97 blends do.
 `ruins` and `snow` have no `renderAll.py` at all. These tools render each blend
@@ -672,6 +693,7 @@ separate passes.
 | `material_composite.py` | replays the same log for the AO/emission `_m` atlas (Blender) |
 | `payload_codec.py` | schema-4 codec, byte-parity with `height_codec.gd` |
 | `quality.py` | hd/sd divisor, output paths, createTilesheets source rewrite |
+| `resolve_textures.py` | repoints images whose absolute author path is dead |
 | `verify_payload.py` | exhaustive payload verification (Blender) |
 | `publish_assets.py` | collects finished sheets into `art_src_hd/assets/` |
 
