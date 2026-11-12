@@ -98,13 +98,32 @@ def water_only(src, scene):
 
 
 def tall_variant(src, scene, waterline):
+    """Tall cliff, wet-blended, with the flat filler panels removed.
+
+    Wall* carries `void` faces - the artist's flat black filler, the same ones
+    --noblack strips - and on a 2.39 cliff they cover more area than the rock
+    itself (28.13 against 20.14 on WallStraight1) and run all the way down to
+    z=0. Standing in front of the base they hide the water surface, which is
+    what made the new tiles look like their water was missing. There is no
+    reason to carry filler into brand new tiles, so it is deleted outright.
+    """
     ob = src.copy()
     ob.data = src.data.copy()
     scene.collection.objects.link(ob)
     ob.animation_data_clear()
+    void_idx = {i for i, sl in enumerate(ob.material_slots)
+                if sl.material and 'void' in sl.material.name.lower()}
     for slot in ob.material_slots:
         if slot.material and slot.material.name.startswith('Rockface'):
             slot.material = waterline
+    if void_idx:
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        kill = [f for f in bm.faces if f.material_index in void_idx]
+        if kill:
+            bmesh.ops.delete(bm, geom=kill, context='FACES')
+        bm.to_mesh(ob.data)
+        bm.free()
     return ob
 
 
