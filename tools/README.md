@@ -324,6 +324,50 @@ The payload never restates any layout. It replays the colour script's own
 composites, so the two atlases match texel for texel by construction — including
 tiles the colour script silently clips off the sheet edge.
 
+### Tall water ledges (appended tiles)
+
+```bash
+blender -b grassland_walls.blend --python tools/tall_water_frames.py -- --quality sd
+blender -b grassland_walls.blend --python tools/tall_water_frames.py -- --quality sd --payload
+python3 tools/build_tileset_payload.py --tileset grassland --quality sd --stage log
+python3 tools/build_tileset_payload.py --tileset grassland --quality sd --stage composite
+python3 tools/build_tileset_payload.py --tileset grassland --quality sd --stage encode
+```
+
+Adds full-height cliffs standing in water, which the art did not have: `Wall*`
+is tall and dry, `Water*` is wet but only 1.225 high.
+
+Nothing is authored into the blend. The pieces are built in memory from the
+existing art - `Wall<shape>` for the geometry, the `Water<shape>` piece stripped
+to its Water.001 faces for the water surface - and shaded with
+`RockfaceWaterline`, which blends rock_diffuse_wet.png to rock_diffuse.png by
+**world Z**. That last point is the whole trick: the wet gradient is baked into
+the texture and indexed by UV, so assigning RockfaceWet to a 2.39 cliff
+stretches the darkening over the entire face. Driving the mix from world Z pins
+the band to a fixed height above the water, so it is right at any cliff height
+and reproduces the existing low ledges unchanged.
+
+Tile layout is not re-authored either. Each new frame renders the scene at the
+matching existing water frame (27+i and 53+i, the two animation states) and
+only swaps the ledge geometry, so orientation, tile order and the water state
+come from the blend's own animation.
+
+Output is appended rather than rebuilt: frames land as `walls/0079..0130.png`,
+and createTilesheets.py composites them into **new rows 10-13** of the water
+sheet, which grows from 10 to 14 rows. The 78 frames the blend already produces
+are untouched, so adding these costs 52 colour renders and 104 payload renders
+rather than a full grassland rebuild.
+
+`GROUND_Z` carries `[79, 130, GRASSLAND_CLIFF_TOP_Z]`: these are full-height
+cliffs and must read 0 at the walkable top, not at the low water top. Measured
+on the appended rows, the modal plane sits at -0.001 m with the water 2.019 m
+below it.
+
+Two things this does not do. `grassland_walls_no_water.blend` has not been
+given the same frames, so the `_noblack` water sheet still has 10 rows and no
+tall water tiles. And the new tile ids start at `tileset_cols * 28`; nothing in
+TheGame references them yet.
+
 ### The `_noblack` variant
 
 ```bash

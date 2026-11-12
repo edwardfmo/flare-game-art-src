@@ -65,9 +65,15 @@ GRASSLAND_DOCK_TOP_Z = 1.1884765625
 GROUND_Z = {
     "grassland_bridge": GRASSLAND_DOCK_TOP_Z,
     "grassland_slopes": GRASSLAND_SLOPE_TOP_Z,
-    "grassland_walls": [[1, 26, GRASSLAND_CLIFF_TOP_Z], [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z]],
+    # Frames 79-130 are the tall water ledges appended by
+    # tools/tall_water_frames.py. They are full-height cliffs, so they anchor on
+    # the cliff top like frames 1-26, not on the low water top.
+    "grassland_walls": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
+                        [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z],
+                        [79, 130, GRASSLAND_CLIFF_TOP_Z]],
     "grassland_walls_no_water": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
-                                 [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z]],
+                                 [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z],
+                                 [79, 130, GRASSLAND_CLIFF_TOP_Z]],
 }
 
 

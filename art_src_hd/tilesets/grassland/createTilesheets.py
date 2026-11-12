@@ -30,6 +30,13 @@ os.makedirs(tiled_path, exist_ok=True)
 
 tileset_cols = 16
 tileset_rows = 27
+# The water sheet holds the low water ledges in rows 0-5 and, appended after
+# them, the tall water ledges: 26 tiles per animation state, two states.
+tileset_water_rows = 14
+tall_water_first_frame = 78        # 0-based index of walls/0079.png
+tall_water_tiles = 26
+tall_water_row = 10
+tall_water_tile_id = tileset_cols * 28
 tileset_tiled_rows = 10
 tileset_tiled_water_rows = 4
 tileset_tiled_structures_rows = 4
@@ -50,7 +57,7 @@ tile_sheet = Image.new('RGBA', (tile_w * tileset_cols, tile_h * tileset_rows))
 
 tile_sheet_water_filename = mod_path + mod_image_path + "tileset_grassland_water.png"
 print("Writing tile sheet file: " + tile_sheet_water_filename)
-tile_sheet_water = Image.new('RGBA', (tile_w * tileset_cols, tile_h * 10))
+tile_sheet_water = Image.new('RGBA', (tile_w * tileset_cols, tile_h * tileset_water_rows))
 
 tile_sheet_tiled_filename = tiled_path + "grassland.png"
 print("Writing tile sheet file: " + tile_sheet_tiled_filename)
@@ -1015,6 +1022,31 @@ for i in range(0, len(tile_filenames)):
 
 # save the tilesheet files
 tile_sheet.save(tile_sheet_filename)
+# tall water ledges - appended rows, rendered separately by
+# tools/tall_water_frames.py as walls/0079..0130.png so that adding them does
+# not re-render the 78 frames the blend already produces.
+tile_filenames = sorted(glob.glob(output_path + "walls/*.png"))
+if len(tile_filenames) >= tall_water_first_frame + 2 * tall_water_tiles:
+    for state in range(2):
+        target_x = 0
+        target_y = tile_h * (tall_water_row + 2 * state)
+        tile_id = tall_water_tile_id
+        for k in range(tall_water_tiles):
+            tile = Image.open(tile_filenames[tall_water_first_frame
+                                             + state * tall_water_tiles + k])
+            tile_sheet_water.alpha_composite(tile, (target_x, target_y))
+            if state == 0:
+                tile_defs_water.append((tile_id, target_x, target_y, tile_w, tile_h,
+                                        int(tile_w / 2), tile_floor_center_h))
+                anim_defs_water[tile_id] = [(target_x, target_y, water_anim_frame_time)]
+            elif tile_id in anim_defs_water:
+                anim_defs_water[tile_id].append((target_x, target_y, water_anim_frame_time))
+            tile_id += 1
+            target_x += tile_w
+            if target_x >= (tile_w * tileset_cols):
+                target_x = 0
+                target_y += tile_h
+
 tile_sheet_water.save(tile_sheet_water_filename)
 
 tile_sheet_tiled.save(tile_sheet_tiled_filename)

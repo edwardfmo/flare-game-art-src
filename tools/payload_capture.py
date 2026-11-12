@@ -311,7 +311,9 @@ def main():
         sub = os.path.join(payload_dir, socket.lower())
         expected = len(frames)
         have = len([f for f in os.listdir(sub)]) if os.path.isdir(sub) else 0
-        if have == expected and not args.force:
+        # >= not ==: frames appended beyond the blend's own range (the tall
+        # water ledges) legitimately leave more files here than the blend emits.
+        if have >= expected and not args.force:
             print("SKIP %s/%s (%d frames present)" % (key, socket.lower(), have))
             continue
         for link in list(ng.links):
