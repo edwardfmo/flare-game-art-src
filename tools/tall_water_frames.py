@@ -47,9 +47,81 @@ def parse_args():
                    help="tileset payload root; position/ and normal/ are written "
                         "under <root>/<blend name>/ to match payload_capture.py")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--material", action="store_true",
+                   help="render the AO + emission material pass instead of colour")
+    p.add_argument("--ao-distance", type=float, default=1.0)
+    p.add_argument("--ao-samples", type=int, default=64)
+    p.add_argument("--emission-exclude", default="Bush,grass_006",
+                   help="material name fragments whose emission is flat shading, not glow")
     p.add_argument("--noblack", action="store_true",
                    help="strip the void filler, matching the _noblack tileset build")
     return p.parse_args(argv)
+
+
+def mute_emission(fragments):
+    """Zero emission on materials using it for flat shading rather than glow.
+
+    An Emission shader does not imply the surface should bloom: grassland's
+    Bush and grass_006 use one so foliage renders unlit. Left in, they put
+    22197 texels of lawn into the glow mask against 28224 of actual runes.
+    """
+    muted = []
+    for mat in bpy.data.materials:
+        if not mat.use_nodes or not any(f and f.lower() in mat.name.lower() for f in fragments):
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type == 'EMISSION':
+                node.inputs['Strength'].default_value = 0.0
+                muted.append(mat.name)
+            else:
+                inp = node.inputs.get('Emission Strength')
+                if inp is not None:
+                    inp.default_value = 0.0
+                    muted.append(mat.name)
+    return sorted(set(muted))
+
+
+def material_tree(scene, view_layer):
+    """AO into R, emission luminance into G, alpha into A - one packed EXR.
+
+    Mirrors payload_capture.render_material so the appended frames decode
+    identically. Cycles is required: EEVEE's AO pass is a fixed-radius
+    screen-space approximation that reads ~0.99 flat here regardless of
+    settings, while Cycles traces it against world.light_settings.distance.
+    """
+    try:
+        scene.render.engine = 'CYCLES'
+    except TypeError as exc:
+        raise SystemExit("cannot select Cycles for the material pass: %s" % exc)
+    scene.cycles.device = 'CPU'
+    scene.cycles.use_denoising = False
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("MaterialCaptureWorld")
+    view_layer.use_pass_ambient_occlusion = True
+    view_layer.use_pass_emit = True
+
+    ng = bpy.data.node_groups.new("TallWaterMaterial", "CompositorNodeTree")
+    ng.interface.new_socket("Image", in_out='OUTPUT', socket_type='NodeSocketColor')
+    scene.compositing_node_group = ng
+    scene.render.use_compositing = True
+    rl = ng.nodes.new("CompositorNodeRLayers")
+    rl.scene = scene
+    rl.layer = view_layer.name
+    available = {s.name for s in rl.outputs}
+    for needed in ("Ambient Occlusion", "Emission", "Alpha"):
+        if needed not in available:
+            raise SystemExit("render layer has no %s output (have %s)"
+                             % (needed, sorted(available)))
+    bw = ng.nodes.new("CompositorNodeRGBToBW")
+    comb = ng.nodes.new("CompositorNodeCombineColor")
+    comb.mode = 'RGB'
+    out = ng.nodes.new("NodeGroupOutput")
+    ng.links.new(rl.outputs["Ambient Occlusion"], comb.inputs["Red"])
+    ng.links.new(rl.outputs["Emission"], bw.inputs[0])
+    ng.links.new(bw.outputs[0], comb.inputs["Green"])
+    ng.links.new(rl.outputs["Alpha"], comb.inputs["Alpha"])
+    ng.links.new(comb.outputs[0], out.inputs[0])
+    return ng
 
 
 def waterline_material(wet):
@@ -144,7 +216,28 @@ def main():
     if args.noblack:
         strip_void(scene)
 
-    if args.payload:
+    if args.material:
+        scene.view_settings.view_transform = 'Raw'
+        scene.view_settings.look = 'None'
+        scene.view_settings.exposure = 0.0
+        scene.view_settings.gamma = 1.0
+        ims = scene.render.image_settings
+        ims.file_format, ims.color_mode = 'OPEN_EXR', 'RGBA'
+        ims.color_depth, ims.exr_codec = '32', 'NONE'
+        muted = mute_emission([f.strip() for f in args.emission_exclude.split(",") if f.strip()])
+        material_tree(scene, view_layer)
+        scene.cycles.samples = args.ao_samples
+        scene.world.light_settings.distance = args.ao_distance
+        key = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
+        root = args.payload_root or os.path.join(
+            os.path.dirname(os.path.dirname(out_dir)), "payload", args.quality)
+        mdir = os.path.join(root, key, "material")
+        os.makedirs(mdir, exist_ok=True)
+        targets = [(None, mdir)]
+        ext = ".exr"
+        print("TALLWATER material pass: ao_distance=%s ao_samples=%d emission_muted=%s"
+              % (args.ao_distance, args.ao_samples, muted))
+    elif args.payload:
         view_layer.use_pass_position = True
         view_layer.use_pass_normal = True
         view_layer.pass_alpha_threshold = 0.5
