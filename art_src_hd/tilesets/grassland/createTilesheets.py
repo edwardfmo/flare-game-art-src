@@ -31,8 +31,8 @@ os.makedirs(tiled_path, exist_ok=True)
 tileset_cols = 16
 tileset_rows = 27
 # The water sheet holds the low water ledges in rows 0-5 and, appended after
-# them, the tall water ledges: 26 tiles per animation state, two states.
-tileset_water_rows = 14
+# them in rows 10-11, the tall water-darkened walls: 26 tiles, single state.
+tileset_water_rows = 12
 tall_water_first_frame = 78        # 0-based index of walls/0079.png
 tall_water_tiles = 26
 tall_water_row = 10
@@ -984,17 +984,17 @@ sheet_y_offset = tile_h * 23
 tile_filenames = sorted(glob.glob(output_path + "walls_no_water/*.png"))
 
 for i in range(0, len(tile_filenames)):
-    tile = Image.open(tile_filenames[i])
-
     if i < 26:
         continue
+    # Frames 53-78 are the second water animation state. These tiles carry no
+    # water, so that state is a byte-for-byte duplicate of the first and is not
+    # rendered or composited; its sheet region is left empty so tile ids either
+    # side of it keep their positions.
+    if i >= 52:
+        break
 
-    if i < 52:
-        tile_sheet_tiled.alpha_composite(tile, (target_x, target_y + tiled_y_offset))
-    elif i == 52:
-        target_x = 0
-        target_y = tile_h * 4
-
+    tile = Image.open(tile_filenames[i])
+    tile_sheet_tiled.alpha_composite(tile, (target_x, target_y + tiled_y_offset))
     tile_sheet.alpha_composite(tile, (target_x, target_y + sheet_y_offset))
 
     target_x += tile_w
@@ -1022,30 +1022,26 @@ for i in range(0, len(tile_filenames)):
 
 # save the tilesheet files
 tile_sheet.save(tile_sheet_filename)
-# tall water ledges - appended rows, rendered separately by
-# tools/tall_water_frames.py as walls/0079..0130.png so that adding them does
-# not re-render the 78 frames the blend already produces.
+# tall water-darkened walls - appended rows, rendered separately by
+# tools/tall_water_frames.py as walls/0079..0104.png so that adding them does
+# not re-render the 78 frames the blend already produces. They carry no water
+# surface of their own, so unlike the low ledges there is nothing to animate
+# and they need only one state.
 tile_filenames = sorted(glob.glob(output_path + "walls/*.png"))
-if len(tile_filenames) >= tall_water_first_frame + 2 * tall_water_tiles:
-    for state in range(2):
-        target_x = 0
-        target_y = tile_h * (tall_water_row + 2 * state)
-        tile_id = tall_water_tile_id
-        for k in range(tall_water_tiles):
-            tile = Image.open(tile_filenames[tall_water_first_frame
-                                             + state * tall_water_tiles + k])
-            tile_sheet_water.alpha_composite(tile, (target_x, target_y))
-            if state == 0:
-                tile_defs_water.append((tile_id, target_x, target_y, tile_w, tile_h,
-                                        int(tile_w / 2), tile_floor_center_h))
-                anim_defs_water[tile_id] = [(target_x, target_y, water_anim_frame_time)]
-            elif tile_id in anim_defs_water:
-                anim_defs_water[tile_id].append((target_x, target_y, water_anim_frame_time))
-            tile_id += 1
-            target_x += tile_w
-            if target_x >= (tile_w * tileset_cols):
-                target_x = 0
-                target_y += tile_h
+if len(tile_filenames) >= tall_water_first_frame + tall_water_tiles:
+    target_x = 0
+    target_y = tile_h * tall_water_row
+    tile_id = tall_water_tile_id
+    for k in range(tall_water_tiles):
+        tile = Image.open(tile_filenames[tall_water_first_frame + k])
+        tile_sheet_water.alpha_composite(tile, (target_x, target_y))
+        tile_defs_water.append((tile_id, target_x, target_y, tile_w, tile_h,
+                                int(tile_w / 2), tile_floor_center_h))
+        tile_id += 1
+        target_x += tile_w
+        if target_x >= (tile_w * tileset_cols):
+            target_x = 0
+            target_y += tile_h
 
 tile_sheet_water.save(tile_sheet_water_filename)
 

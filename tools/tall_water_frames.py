@@ -1,39 +1,40 @@
-"""Render only the new tall-water-ledge frames for grassland_walls.
+"""Render the water-darkened variant of grassland's tall walls.
 
 Run under Blender:
     blender -b grassland_walls.blend --python tools/tall_water_frames.py -- \
-        --quality sd [--payload] [--force]
+        --quality sd [--payload] [--noblack] [--force]
 
-The blend is never saved. The tall water pieces are built in memory from the
-existing art: `Wall<shape>` supplies the 2.39-tall geometry, `RockfaceWaterline`
-blends rock_diffuse_wet.png to rock_diffuse.png by world Z so the wet band sits
-a fixed height above the water instead of stretching to the face, and the
-`Water<shape>` piece is stripped to its Water.001 faces to keep the water
-surface.
+The blend is never saved.
 
-Tile layout and orientation are not re-authored. Each new frame reuses the
-scene at the matching existing water frame, so the piece is posed by the
-blend's own animation and the water surface is in its correct animation state;
-only the ledge geometry is swapped. New frame N_A mirrors water frame 27+i and
-N_B mirrors 53+i, which is how the existing water tiles get their two states.
+grassland_walls.blend already holds a full-height dry wall on frames 1-26 and
+two low water ledges on 27-78. The one combination it has no art for is a
+full-height wall that has been in water, so that is all this adds: the same
+Wall* geometry on the same frames, shaded with `RockfaceWaterline`.
+
+Nothing is moved, copied or recombined. The only change is the material, which
+blends rock_diffuse_wet.png to rock_diffuse.png by **world Z** so the wet band
+sits a fixed height above z=0 rather than being stretched over the face by UV,
+which is what assigning RockfaceWet to a 2.39 cliff would do. Because the
+geometry is untouched, these tiles line up with the existing dry walls by
+construction.
+
+No water surface is drawn and there is only one animation state. The water
+plane belongs to whatever the tile is stacked on, and with no water in the
+tile there is nothing to animate, so the 26 frames land as 79-104.
 """
 import argparse
-import math
 import os
 import sys
 
-import bmesh
 import bpy
-from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quality as quality_mod  # noqa: E402
 import resolve_textures  # noqa: E402
 
 WATERLINE_TOP = 1.2
-STATE_A_BASE = 27          # existing water frames, animation state A
-STATE_B_BASE = 53          # ... and state B
-TILES_PER_STATE = 26
+SOURCE_BASE = 1            # the blend's own full-height dry walls
+TILE_COUNT = 26
 FIRST_NEW_FRAME = 79       # appended after the blend's own 78
 
 
@@ -79,115 +80,24 @@ def waterline_material(wet):
     return mat
 
 
-def water_only(src, scene):
-    """Copy of a water ledge reduced to its Water.001 faces."""
-    ob = src.copy()
-    ob.data = src.data.copy()
-    scene.collection.objects.link(ob)
-    # The source is animated, and a copy keeps that action: without clearing it
-    # the next depsgraph evaluation overwrites the matrix set below and the
-    # piece is driven back off stage, rendering empty.
-    ob.animation_data_clear()
-    idx = {i for i, s in enumerate(ob.material_slots)
-           if s.material and s.material.name.startswith('Water')}
-    bm = bmesh.new()
-    bm.from_mesh(ob.data)
-    kill = [f for f in bm.faces if f.material_index not in idx]
-    if kill:
-        bmesh.ops.delete(bm, geom=kill, context='FACES')
-    bm.to_mesh(ob.data)
-    bm.free()
-    return ob
-
-
-def tall_variant(src, scene, waterline, strip_void):
-    """Tall cliff, wet-blended, matching the build variant's filler policy.
-
-    The `void` faces are the artist's flat black filler, and they are a
-    *toggle*, not waste: the regular tileset keeps them - they are the solid
-    black wedge that bases every existing water ledge - and only the _noblack
-    build strips them, which is what VOID_MATERIAL does in
-    build_tileset_payload.py. Deleting them unconditionally made every
-    appended tile a _noblack tile sitting in the regular atlas, so the new
-    cliffs floated with no base while their low neighbours had one.
-    """
-    ob = src.copy()
-    ob.data = src.data.copy()
-    scene.collection.objects.link(ob)
-    ob.animation_data_clear()
-    void_idx = {i for i, sl in enumerate(ob.material_slots)
-                if sl.material and 'void' in sl.material.name.lower()}
-    for slot in ob.material_slots:
-        if slot.material and slot.material.name.startswith('Rockface'):
-            slot.material = waterline
-    if void_idx and strip_void:
+def strip_void(scene):
+    """Delete the flat black filler, as the _noblack tileset build does."""
+    import bmesh
+    for ob in scene.objects:
+        if ob.type != 'MESH':
+            continue
+        idx = {i for i, sl in enumerate(ob.material_slots)
+               if sl.material and 'void' in sl.material.name.lower()}
+        if not idx:
+            continue
+        ob.data = ob.data.copy()
         bm = bmesh.new()
         bm.from_mesh(ob.data)
-        kill = [f for f in bm.faces if f.material_index in void_idx]
+        kill = [f for f in bm.faces if f.material_index in idx]
         if kill:
             bmesh.ops.delete(bm, geom=kill, context='FACES')
         bm.to_mesh(ob.data)
         bm.free()
-    return ob
-
-
-def rock_azimuth(ob):
-    """Compass bearing of the rock face in the mesh's own local space.
-
-    Area-weighted so the large flat face wins over the small bevel faces that
-    surround it. Local, not world: the point is to compare how the two meshes
-    were authored, with their animation rotation deliberately excluded.
-    """
-    acc, total = Vector((0.0, 0.0, 0.0)), 0.0
-    slots = [s.material.name if s.material else None for s in ob.material_slots]
-    for poly in ob.data.polygons:
-        name = slots[poly.material_index]
-        if name and name.startswith('Rockface'):
-            acc = acc + poly.normal * poly.area
-            total += poly.area
-    if total == 0.0:
-        return None
-    flat = Vector((acc.x, acc.y))
-    return math.atan2(flat.y, flat.x) if flat.length > 1e-6 else None
-
-
-def transplant_correction(wall, water):
-    """Local spin that lands Wall* geometry the way its Water* piece faces.
-
-    Wall* and Water* are authored a quarter turn apart in local space -
-    WallStraight1's rock points along local -Y where WaterStraight1's points
-    along +X, and the same 90 degrees separates every other pair. So handing
-    the Wall mesh the Water piece's matrix_world verbatim, which is how the
-    piece gets its animation pose, leaves the cliff facing a quarter turn away
-    from the water surface it is standing in.
-
-    The angle is measured per shape rather than assumed, then snapped to the
-    90-degree grid the tiles sit on so a few degrees of noise in the normal
-    average cannot skew the pose.
-    """
-    wall_az, water_az = rock_azimuth(wall), rock_azimuth(water)
-    if wall_az is None or water_az is None:
-        return Matrix.Identity(4), 0.0
-    delta = water_az - wall_az
-    snapped = round(delta / (math.pi / 2)) * (math.pi / 2)
-    return Matrix.Rotation(snapped, 4, 'Z'), math.degrees(snapped)
-
-
-def on_stage(candidates):
-    """The animated ledge the blend has positioned in shot this frame.
-
-    Searching bpy.data.objects by name prefix would also match the clones made
-    below - they are called WaterStraight1.001 and friends, and they are parked
-    on stage by construction - so the search is restricted to the originals
-    captured before any clone exists. Matching a clone freezes the transform at
-    whatever frame created it, which silently renders the same tile 26 times.
-    """
-    bpy.context.view_layer.update()
-    for ob in candidates:
-        t = ob.matrix_world.translation
-        if abs(t.x) < 3.0 and abs(t.y) < 3.0:
-            return ob
-    return None
 
 
 def payload_tree(scene, view_layer):
@@ -223,15 +133,16 @@ def main():
     os.makedirs(out_dir, exist_ok=True)
 
     waterline = waterline_material(bpy.data.materials['RockfaceWet'])
+    swapped = 0
     for ob in bpy.data.objects:
         for slot in ob.material_slots:
-            if slot.material and slot.material.name == 'RockfaceWet':
+            if slot.material and slot.material.name == 'Rockface':
                 slot.material = waterline
-
-    talls, waters, fixes = {}, {}, {}
-    originals = [o for o in bpy.data.objects
-                 if o.type == 'MESH' and (o.name.startswith('Wall') or o.name.startswith('Water'))]
-    water_originals = [o for o in originals if o.name.startswith('Water')]
+                swapped += 1
+    if not swapped:
+        raise SystemExit("no Rockface slots found - wrong blend?")
+    if args.noblack:
+        strip_void(scene)
 
     if args.payload:
         view_layer.use_pass_position = True
@@ -260,44 +171,24 @@ def main():
         ext = ".png"
 
     written = skipped = 0
-    for state, src_base in enumerate((STATE_A_BASE, STATE_B_BASE)):
-        for i in range(TILES_PER_STATE):
-            out_no = FIRST_NEW_FRAME + state * TILES_PER_STATE + i
-            paths = [os.path.join(d, "%04d%s" % (out_no, ext)) for _, d in targets]
-            if all(os.path.isfile(x) for x in paths) and not args.force:
-                skipped += 1
-                continue
-            scene.frame_set(src_base + i)
-            piece = on_stage(water_originals)
-            if piece is None:
-                raise SystemExit("no water ledge on stage at frame %d" % (src_base + i))
-            shape = piece.name[len('Water'):]
-            if shape not in talls:
-                wall = bpy.data.objects['Wall' + shape]
-                talls[shape] = tall_variant(wall, scene, waterline, args.noblack)
-                waters[shape] = water_only(piece, scene)
-                fixes[shape], degrees = transplant_correction(wall, piece)
-                print("TALLWATER %-12s local correction %+.0f deg" % (shape, degrees))
-            tall, surf = talls[shape], waters[shape]
-            for ob in originals:
-                ob.hide_render = True
-            for ob in list(talls.values()) + list(waters.values()):
-                ob.hide_render = True
-            tall.hide_render = surf.hide_render = False
-            tall.matrix_world = piece.matrix_world @ fixes[shape]
-            surf.matrix_world = piece.matrix_world.copy()
-            bpy.context.view_layer.update()
-            for (sock, _), path in zip(targets, paths):
-                if sock is not None:
-                    for link in list(ng.links):
-                        ng.links.remove(link)
-                    ng.links.new(rl.outputs[sock], out_node.inputs[0])
-                scene.render.filepath = os.path.splitext(path)[0]
-                bpy.ops.render.render(write_still=True)
-            written += 1
+    for i in range(TILE_COUNT):
+        out_no = FIRST_NEW_FRAME + i
+        paths = [os.path.join(d, "%04d%s" % (out_no, ext)) for _, d in targets]
+        if all(os.path.isfile(x) for x in paths) and not args.force:
+            skipped += 1
+            continue
+        scene.frame_set(SOURCE_BASE + i)
+        for (sock, _), path in zip(targets, paths):
+            if sock is not None:
+                for link in list(ng.links):
+                    ng.links.remove(link)
+                ng.links.new(rl.outputs[sock], out_node.inputs[0])
+            scene.render.filepath = os.path.splitext(path)[0]
+            bpy.ops.render.render(write_still=True)
+        written += 1
     print("TALLWATER wrote=%d skipped=%d dir=%s frames=%d..%d"
           % (written, skipped, out_dir, FIRST_NEW_FRAME,
-             FIRST_NEW_FRAME + 2 * TILES_PER_STATE - 1))
+             FIRST_NEW_FRAME + TILE_COUNT - 1))
 
 
 main()

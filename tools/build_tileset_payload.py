@@ -65,16 +65,28 @@ GRASSLAND_DOCK_TOP_Z = 1.1884765625
 GROUND_Z = {
     "grassland_bridge": GRASSLAND_DOCK_TOP_Z,
     "grassland_slopes": GRASSLAND_SLOPE_TOP_Z,
-    # Frames 79-130 are the tall water ledges appended by
+    # Frames 79-104 are the water-darkened tall walls appended by
     # tools/tall_water_frames.py. They are full-height cliffs, so they anchor on
     # the cliff top like frames 1-26, not on the low water top.
     "grassland_walls": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
                         [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z],
-                        [79, 130, GRASSLAND_CLIFF_TOP_Z]],
+                        [79, 104, GRASSLAND_CLIFF_TOP_Z]],
+    # 53-78 is the second water animation state, which carries no water here
+    # and so is not rendered; the range is kept so any stale frame still decodes.
     "grassland_walls_no_water": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
-                                 [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z],
-                                 [79, 130, GRASSLAND_CLIFF_TOP_Z]],
+                                 [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z]],
 }
+
+# grassland_walls_no_water frames 53-78 are the second water animation state.
+# These tiles carry no water, so that state duplicates the first exactly: the
+# render stops at 52 and createTilesheets.py leaves its sheet region empty.
+RENDER_FRAME_END = {
+    "grassland_walls_no_water": 52,
+}
+
+
+def frame_end_for(entry):
+    return RENDER_FRAME_END.get(os.path.splitext(os.path.basename(entry["blend"]))[0])
 
 
 def blender():
@@ -155,7 +167,8 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
     entries = entries + [e for e in shared_blends(disc) if e["blend"] not in seen]
     div = quality_mod.divisor(quality)
     for i, e in enumerate(entries, 1):
-        want = expected_frames(e)
+        stop = frame_end_for(e)
+        want = expected_frames(e) if stop is None else stop - e["frames"][0] + 1
         cdir = colour_dir_for(e, quality)
         rel = os.path.relpath(e["blend"], REPO)
         if quality != "hd":
@@ -194,6 +207,9 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
                 "s.render.filepath=%r\n"
                 "os.makedirs(%r, exist_ok=True)\n"
                 "bpy.ops.render.render(animation=True)") % (div, cdir + os.sep, cdir)
+        if stop is not None:
+            expr = expr.replace("bpy.ops.render.render(animation=True)",
+                                "s.frame_end=%d\nbpy.ops.render.render(animation=True)" % stop)
         cmd = [blender(), "-b", e["blend"], "--python-exit-code", "1", "--python-expr", expr]
         proc = subprocess.run(cmd, cwd=os.path.dirname(e["blend"]),
                               capture_output=True, text=True)
