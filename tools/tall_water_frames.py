@@ -18,12 +18,13 @@ only the ledge geometry is swapped. New frame N_A mirrors water frame 27+i and
 N_B mirrors 53+i, which is how the existing water tiles get their two states.
 """
 import argparse
+import math
 import os
 import sys
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quality as quality_mod  # noqa: E402
@@ -45,6 +46,8 @@ def parse_args():
                    help="tileset payload root; position/ and normal/ are written "
                         "under <root>/<blend name>/ to match payload_capture.py")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--noblack", action="store_true",
+                   help="strip the void filler, matching the _noblack tileset build")
     return p.parse_args(argv)
 
 
@@ -97,15 +100,16 @@ def water_only(src, scene):
     return ob
 
 
-def tall_variant(src, scene, waterline):
-    """Tall cliff, wet-blended, with the flat filler panels removed.
+def tall_variant(src, scene, waterline, strip_void):
+    """Tall cliff, wet-blended, matching the build variant's filler policy.
 
-    Wall* carries `void` faces - the artist's flat black filler, the same ones
-    --noblack strips - and on a 2.39 cliff they cover more area than the rock
-    itself (28.13 against 20.14 on WallStraight1) and run all the way down to
-    z=0. Standing in front of the base they hide the water surface, which is
-    what made the new tiles look like their water was missing. There is no
-    reason to carry filler into brand new tiles, so it is deleted outright.
+    The `void` faces are the artist's flat black filler, and they are a
+    *toggle*, not waste: the regular tileset keeps them - they are the solid
+    black wedge that bases every existing water ledge - and only the _noblack
+    build strips them, which is what VOID_MATERIAL does in
+    build_tileset_payload.py. Deleting them unconditionally made every
+    appended tile a _noblack tile sitting in the regular atlas, so the new
+    cliffs floated with no base while their low neighbours had one.
     """
     ob = src.copy()
     ob.data = src.data.copy()
@@ -116,7 +120,7 @@ def tall_variant(src, scene, waterline):
     for slot in ob.material_slots:
         if slot.material and slot.material.name.startswith('Rockface'):
             slot.material = waterline
-    if void_idx:
+    if void_idx and strip_void:
         bm = bmesh.new()
         bm.from_mesh(ob.data)
         kill = [f for f in bm.faces if f.material_index in void_idx]
@@ -125,6 +129,48 @@ def tall_variant(src, scene, waterline):
         bm.to_mesh(ob.data)
         bm.free()
     return ob
+
+
+def rock_azimuth(ob):
+    """Compass bearing of the rock face in the mesh's own local space.
+
+    Area-weighted so the large flat face wins over the small bevel faces that
+    surround it. Local, not world: the point is to compare how the two meshes
+    were authored, with their animation rotation deliberately excluded.
+    """
+    acc, total = Vector((0.0, 0.0, 0.0)), 0.0
+    slots = [s.material.name if s.material else None for s in ob.material_slots]
+    for poly in ob.data.polygons:
+        name = slots[poly.material_index]
+        if name and name.startswith('Rockface'):
+            acc = acc + poly.normal * poly.area
+            total += poly.area
+    if total == 0.0:
+        return None
+    flat = Vector((acc.x, acc.y))
+    return math.atan2(flat.y, flat.x) if flat.length > 1e-6 else None
+
+
+def transplant_correction(wall, water):
+    """Local spin that lands Wall* geometry the way its Water* piece faces.
+
+    Wall* and Water* are authored a quarter turn apart in local space -
+    WallStraight1's rock points along local -Y where WaterStraight1's points
+    along +X, and the same 90 degrees separates every other pair. So handing
+    the Wall mesh the Water piece's matrix_world verbatim, which is how the
+    piece gets its animation pose, leaves the cliff facing a quarter turn away
+    from the water surface it is standing in.
+
+    The angle is measured per shape rather than assumed, then snapped to the
+    90-degree grid the tiles sit on so a few degrees of noise in the normal
+    average cannot skew the pose.
+    """
+    wall_az, water_az = rock_azimuth(wall), rock_azimuth(water)
+    if wall_az is None or water_az is None:
+        return Matrix.Identity(4), 0.0
+    delta = water_az - wall_az
+    snapped = round(delta / (math.pi / 2)) * (math.pi / 2)
+    return Matrix.Rotation(snapped, 4, 'Z'), math.degrees(snapped)
 
 
 def on_stage(candidates):
@@ -172,7 +218,7 @@ def main():
     parts = base.split(os.sep)
     for i, p in enumerate(parts):
         if p == "output":
-            parts[i] = quality_mod.output_dirname(args.quality)
+            parts[i] = quality_mod.output_dirname(args.quality, args.noblack)
     out_dir = os.sep.join(parts)
     os.makedirs(out_dir, exist_ok=True)
 
@@ -182,7 +228,7 @@ def main():
             if slot.material and slot.material.name == 'RockfaceWet':
                 slot.material = waterline
 
-    talls, waters = {}, {}
+    talls, waters, fixes = {}, {}, {}
     originals = [o for o in bpy.data.objects
                  if o.type == 'MESH' and (o.name.startswith('Wall') or o.name.startswith('Water'))]
     water_originals = [o for o in originals if o.name.startswith('Water')]
@@ -227,15 +273,18 @@ def main():
                 raise SystemExit("no water ledge on stage at frame %d" % (src_base + i))
             shape = piece.name[len('Water'):]
             if shape not in talls:
-                talls[shape] = tall_variant(bpy.data.objects['Wall' + shape], scene, waterline)
+                wall = bpy.data.objects['Wall' + shape]
+                talls[shape] = tall_variant(wall, scene, waterline, args.noblack)
                 waters[shape] = water_only(piece, scene)
+                fixes[shape], degrees = transplant_correction(wall, piece)
+                print("TALLWATER %-12s local correction %+.0f deg" % (shape, degrees))
             tall, surf = talls[shape], waters[shape]
             for ob in originals:
                 ob.hide_render = True
             for ob in list(talls.values()) + list(waters.values()):
                 ob.hide_render = True
             tall.hide_render = surf.hide_render = False
-            tall.matrix_world = piece.matrix_world.copy()
+            tall.matrix_world = piece.matrix_world @ fixes[shape]
             surf.matrix_world = piece.matrix_world.copy()
             bpy.context.view_layer.update()
             for (sock, _), path in zip(targets, paths):
