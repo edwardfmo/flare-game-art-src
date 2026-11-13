@@ -19,7 +19,11 @@ HEIGHT_MIN_M = -32.768
 HEIGHT_MAX_M = 32.767
 
 GROUND_B, GROUND_A = 128, 0
-MISSING_NORMAL_R, MISSING_NORMAL_G = 0, 0
+# Flat / straight up. There is deliberately no reserved "missing normal" code:
+# TEXTURE_CHANNELS.md requires an absent normal to be written flat, and a valid
+# flat surface encodes to this same pair, so the two are indistinguishable by
+# design. Validity is carried by the albedo alpha, never by these channels.
+FLAT_NORMAL_R, FLAT_NORMAL_G = 128, 128
 # Off-sprite texels carry the flat normal, not zero. TEXTURE_CHANNELS.md forbids
 # (0,0): it decodes to (-1,-1,0), facing away from the camera, and 50 assets
 # shipped broken that way. Coverage comes from the albedo alpha, not from here -
@@ -96,8 +100,6 @@ def pack_normal(nx, ny):
     g = int((y * 0.5 + 0.5) * 255.0 + 0.5)
     r = 0 if r < 0 else (255 if r > 255 else r)
     g = 0 if g < 0 else (255 if g > 255 else g)
-    if r == MISSING_NORMAL_R and g == MISSING_NORMAL_G:
-        raise AssertionError("encoder produced the missing-normal sentinel for a valid normal")
     return r, g
 
 

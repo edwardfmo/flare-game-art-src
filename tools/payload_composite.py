@@ -223,8 +223,8 @@ def main():
             ys, xs = np.nonzero(sentinel)
             raise SystemExit("valid normal encoded to the (0,0) missing sentinel at "
                              "(x=%d, y=%d)" % (xs[0], ys[0]))
-        out[..., 0] = np.where(use, rg[..., 0], codec.MISSING_NORMAL_R)
-        out[..., 1] = np.where(use, rg[..., 1], codec.MISSING_NORMAL_G)
+        out[..., 0] = np.where(use, rg[..., 0], codec.FLAT_NORMAL_R)
+        out[..., 1] = np.where(use, rg[..., 1], codec.FLAT_NORMAL_G)
         out[~covered] = codec.UNCOVERED_RGBA
 
         stem = os.path.splitext(sheet["file"])[0] + "_h"
