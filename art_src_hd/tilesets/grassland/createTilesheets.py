@@ -135,7 +135,10 @@ tile_id = tileset_cols * 3
 
 tile_filenames = sorted(glob.glob(output_path + "walls/*.png"))
 
-for i in range(0, len(tile_filenames)):
+# Bounded to the blend's own 78 frames. walls/ also holds the appended
+# tall tiles 0079+, which this loop would otherwise lay a second time over
+# tiles already placed here.
+for i in range(0, min(len(tile_filenames), tall_water_first_frame)):
     tile = Image.open(tile_filenames[i])
 
     if i == 26:
@@ -436,7 +439,10 @@ tile_id = tileset_cols * 9
 
 tile_filenames = sorted(glob.glob(output_path + "walls/*.png"))
 
-for i in range(0, len(tile_filenames)):
+# Bounded to the blend's own 78 frames. walls/ also holds the appended
+# tall tiles 0079+, which this loop would otherwise lay a second time over
+# tiles already placed here.
+for i in range(0, min(len(tile_filenames), tall_water_first_frame)):
     tile = Image.open(tile_filenames[i])
 
     if i < 24:

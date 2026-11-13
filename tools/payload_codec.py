@@ -20,7 +20,12 @@ HEIGHT_MAX_M = 32.767
 
 GROUND_B, GROUND_A = 128, 0
 MISSING_NORMAL_R, MISSING_NORMAL_G = 0, 0
-UNCOVERED_RGBA = (0, 0, 128, 0)
+# Off-sprite texels carry the flat normal, not zero. TEXTURE_CHANNELS.md forbids
+# (0,0): it decodes to (-1,-1,0), facing away from the camera, and 50 assets
+# shipped broken that way. Coverage comes from the albedo alpha, not from here -
+# this file's alpha is the height low byte - so an uncovered texel reading as
+# flat ground at zero height costs nothing.
+UNCOVERED_RGBA = (128, 128, GROUND_B, GROUND_A)
 
 # base_m companion map: R = AO, G = roughness, B = emission mask, A = spare.
 # Roughness has no render pass; every material in this corpus is fully rough,
