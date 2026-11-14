@@ -33,6 +33,13 @@ import quality as quality_mod  # noqa: E402
 import resolve_textures  # noqa: E402
 
 WATERLINE_TOP = 1.2
+# Wetness is a hue shift, not a dimming. Measured over rock_diffuse_wet.png's
+# wettest band against rock_diffuse.png, red loses 0.604 of its value where blue
+# keeps 0.796 - water absorbs long wavelengths - so a scalar multiplier can only
+# produce a greyer cliff, never the bluer one the artist's texture gives. These
+# are those per-channel ratios, applied as a tint at z=0 fading to white at
+# WATERLINE_TOP.
+WET_TINT = (0.604, 0.671, 0.796, 1.0)
 SOURCE_BASE = 1            # the blend's own full-height dry walls
 TILE_COUNT = 26
 FIRST_NEW_FRAME = 79       # appended after the blend's own 78
@@ -125,29 +132,48 @@ def material_tree(scene, view_layer):
 
 
 def waterline_material(wet):
+    """Dry rock detail, darkened toward the waterline by world Z.
+
+    Crossfading the wet and dry images by height does not work, because the wet
+    image already carries its own baked vertical gradient: the fade then applies
+    a gradient over a gradient, positioned by the mesh's UV rather than by
+    height, and above WATERLINE_TOP it pins to untouched dry rock. On a 2.39
+    cliff that left the top half bit-identical to the dry tile.
+
+    So only one image is sampled - the dry one, through the node that carried
+    the wet one so its Vector link and tiling survive - and wetness becomes a
+    scalar multiplier driven by world Z. Rock detail then comes from a single
+    source everywhere, and the gradient sits at the right height on any cliff.
+    """
     mat = wet.copy()
     mat.name = "RockfaceWaterline"
     nt = mat.node_tree
-    wetnode = next(n for n in nt.nodes
-                   if n.type == 'TEX_IMAGE' and n.image and 'wet' in n.image.name.lower())
+    tex = next(n for n in nt.nodes
+               if n.type == 'TEX_IMAGE' and n.image and 'wet' in n.image.name.lower())
     reroute = next(n for n in nt.nodes if n.type == 'REROUTE')
-    dry = nt.nodes.new('ShaderNodeTexImage')
-    dry.image = bpy.data.images['rock_diffuse.png']
-    if wetnode.inputs['Vector'].is_linked:
-        nt.links.new(wetnode.inputs['Vector'].links[0].from_socket, dry.inputs['Vector'])
+    tex.image = bpy.data.images['rock_diffuse.png']
     geo = nt.nodes.new('ShaderNodeNewGeometry')
     sep = nt.nodes.new('ShaderNodeSeparateXYZ')
     rng = nt.nodes.new('ShaderNodeMapRange')
     rng.inputs['From Min'].default_value = 0.0
     rng.inputs['From Max'].default_value = WATERLINE_TOP
+    rng.inputs['To Min'].default_value = 0.0
+    rng.inputs['To Max'].default_value = 1.0
     rng.clamp = True
+    tint = nt.nodes.new('ShaderNodeMix')
+    tint.data_type = 'RGBA'
+    tint.blend_type = 'MIX'
+    tint.inputs[6].default_value = WET_TINT
+    tint.inputs[7].default_value = (1.0, 1.0, 1.0, 1.0)
     mix = nt.nodes.new('ShaderNodeMix')
     mix.data_type = 'RGBA'
+    mix.blend_type = 'MULTIPLY'
+    mix.inputs['Factor'].default_value = 1.0
     nt.links.new(geo.outputs['Position'], sep.inputs['Vector'])
     nt.links.new(sep.outputs['Z'], rng.inputs['Value'])
-    nt.links.new(rng.outputs['Result'], mix.inputs['Factor'])
-    nt.links.new(wetnode.outputs['Color'], mix.inputs[6])
-    nt.links.new(dry.outputs['Color'], mix.inputs[7])
+    nt.links.new(rng.outputs['Result'], tint.inputs['Factor'])
+    nt.links.new(tex.outputs['Color'], mix.inputs[6])
+    nt.links.new(tint.outputs[2], mix.inputs[7])
     nt.links.new(mix.outputs[2], reroute.inputs[0])
     return mat
 
