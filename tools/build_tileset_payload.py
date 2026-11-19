@@ -47,6 +47,8 @@ AO_SAMPLES = 64
 # to glow. The B channel is a glow mask for lava, windows and magic, so these
 # are muted before the material pass or the grass would bloom.
 EMISSION_EXCLUDE = ["Bush", "grass_006"]
+WATERFALL_BLEND = os.path.join(TILESETS, "grassland", "grassland_water.blend")
+WATERFALL_RENDERER = os.path.join(TOOLS, "waterfall_frames.py")
 
 # Declared persistent ground anchors in Blender units (plan D4), never a
 # per-frame visible extremum. Any blend not listed is anchored at the world
@@ -161,6 +163,31 @@ def colour_dir_for(entry, quality):
     return os.sep.join(parts)
 
 
+def render_waterfall(quality, noblack=False, payload=False, material=False,
+                     force=False):
+    """Render the modular waterfall family outside the floor-water animation."""
+    cmd = [blender(), "-b", WATERFALL_BLEND, "--python-exit-code", "1",
+           "--python", WATERFALL_RENDERER, "--", "--quality", quality,
+           "--balanced-energy", "1.5"]
+    if noblack:
+        cmd.append("--noblack")
+    if payload:
+        cmd += ["--payload", "--payload-root", payload_root("grassland", noblack, quality)]
+    if material:
+        cmd += ["--material", "--payload-root", payload_root("grassland", noblack, quality),
+                "--ao-distance", repr(AO_DISTANCE), "--ao-samples", str(AO_SAMPLES)]
+    if force:
+        cmd.append("--force")
+    proc = subprocess.run(cmd, cwd=os.path.dirname(WATERFALL_BLEND),
+                          capture_output=True, text=True)
+    for line in proc.stdout.splitlines():
+        if line.startswith("WATERFALL"):
+            print("   " + line, flush=True)
+    if proc.returncode != 0:
+        print(proc.stdout[-1500:]); print(proc.stderr[-1500:])
+        raise SystemExit("waterfall render failed")
+
+
 def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
     entries = blends_for(disc, tileset)
     seen = {e["blend"] for e in entries}
@@ -216,6 +243,8 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
         if proc.returncode != 0:
             print(proc.stdout[-1500:]); print(proc.stderr[-1500:])
             raise SystemExit("colour render failed for %s" % rel)
+    if tileset == "grassland":
+        render_waterfall(quality, force=force)
     if quality != "hd":
         # The atlas is assembled by the log stage, which runs the script through
         # the quality rewrite. Running the original here would read the
@@ -281,6 +310,13 @@ def stage_capture(disc, tileset, needed_dirs, force, noblack=False, material=Fal
         if proc.returncode != 0:
             print(proc.stdout[-1500:]); print(proc.stderr[-1500:])
             raise SystemExit("payload capture failed for %s" % e["blend"])
+    if tileset == "grassland":
+        if noblack:
+            render_waterfall(quality, noblack=True, force=force)
+        render_waterfall(quality, noblack=noblack, payload=True, force=force)
+        if material:
+            render_waterfall(quality, noblack=noblack, material=True,
+                             force=force or force_material)
 
 
 def stage_log(tileset, noblack=False, quality=quality_mod.DEFAULT):
@@ -328,6 +364,8 @@ def stage_composite(tileset, noblack=False, quality=quality_mod.DEFAULT):
 
 
 def stage_material(tileset, noblack=False, quality=quality_mod.DEFAULT):
+    if tileset == "grassland":
+        render_waterfall(quality, noblack=noblack, material=True)
     bd = build_dir(tileset, noblack, quality)
     cmd = [blender(), "-b", "--python-exit-code", "1", "--python",
            os.path.join(TOOLS, "material_composite.py"), "--",

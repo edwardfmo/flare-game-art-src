@@ -37,6 +37,9 @@ tall_water_first_frame = 78        # 0-based index of walls/0079.png
 tall_water_tiles = 26
 tall_water_row = 10
 tall_water_tile_id = tileset_cols * 28
+waterfall_row = 8
+waterfall_tile_id = tall_water_tile_id + tall_water_tiles
+waterfall_tiles = 12
 tileset_tiled_rows = 10
 tileset_tiled_water_rows = 4
 tileset_tiled_structures_rows = 4
@@ -1048,6 +1051,24 @@ if len(tile_filenames) >= tall_water_first_frame + tall_water_tiles:
         if target_x >= (tile_w * tileset_cols):
             target_x = 0
             target_y += tile_h
+
+# Dedicated full-height waterfall renders. Row 8 is intentionally empty in the
+# existing water atlas; keeping this separate from water/*.png avoids extending
+# the original 32-frame floor-water loop and repeating the duplicate-placement
+# bug that appended walls previously exposed.
+tile_filenames = sorted(glob.glob(output_path + "waterfall/*.png"))
+if len(tile_filenames) >= waterfall_tiles:
+    target_x = 0
+    target_y = tile_h * waterfall_row
+    tile_id = waterfall_tile_id
+    for k in range(waterfall_tiles):
+        tile = Image.open(tile_filenames[k])
+        tile_sheet_water.alpha_composite(tile, (target_x, target_y))
+        anchor_y = tile_water_offset if k < 8 else tile_floor_center_h
+        tile_defs_water.append((tile_id, target_x, target_y, tile_w, tile_h,
+                                int(tile_w / 2), anchor_y))
+        tile_id += 1
+        target_x += tile_w
 
 tile_sheet_water.save(tile_sheet_water_filename)
 
