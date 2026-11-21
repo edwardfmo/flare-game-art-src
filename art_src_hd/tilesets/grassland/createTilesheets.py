@@ -30,16 +30,20 @@ os.makedirs(tiled_path, exist_ok=True)
 
 tileset_cols = 16
 tileset_rows = 27
-# The water sheet holds the low water ledges in rows 0-5 and, appended after
-# them in rows 10-11, the tall water-darkened walls: 26 tiles, single state.
-tileset_water_rows = 12
+# The water sheet holds the low water ledges in rows 0-5, the legacy waterfall
+# family in row 8, the tall water-darkened walls in rows 10-11, and the
+# diagonal waterfall family appended in row 12.
+tileset_water_rows = 13
 tall_water_first_frame = 78        # 0-based index of walls/0079.png
 tall_water_tiles = 26
 tall_water_row = 10
 tall_water_tile_id = tileset_cols * 28
 waterfall_row = 8
 waterfall_tile_id = tall_water_tile_id + tall_water_tiles
-waterfall_tiles = 12
+waterfall_legacy_tiles = 12
+waterfall_diagonal_tiles = 16
+waterfall_diagonal_row = 12
+waterfall_tiles = waterfall_legacy_tiles + waterfall_diagonal_tiles
 tileset_tiled_rows = 10
 tileset_tiled_water_rows = 4
 tileset_tiled_structures_rows = 4
@@ -1052,23 +1056,33 @@ if len(tile_filenames) >= tall_water_first_frame + tall_water_tiles:
             target_x = 0
             target_y += tile_h
 
-# Dedicated full-height waterfall renders. Row 8 is intentionally empty in the
-# existing water atlas; keeping this separate from water/*.png avoids extending
-# the original 32-frame floor-water loop and repeating the duplicate-placement
-# bug that appended walls previously exposed.
+# Dedicated full-height waterfall renders. The original 12 tiles stay in row 8
+# for compatibility; the four diagonal modules in four directions are appended
+# at the end of the water atlas in row 12. Keeping these separate from
+# water/*.png avoids extending the original 32-frame floor-water loop.
 tile_filenames = sorted(glob.glob(output_path + "waterfall/*.png"))
 if len(tile_filenames) >= waterfall_tiles:
-    target_x = 0
-    target_y = tile_h * waterfall_row
     tile_id = waterfall_tile_id
     for k in range(waterfall_tiles):
+        if k < waterfall_legacy_tiles:
+            target_x = k * tile_w
+            target_y = tile_h * waterfall_row
+        else:
+            diagonal_index = k - waterfall_legacy_tiles
+            target_x = (diagonal_index % tileset_cols) * tile_w
+            target_y = tile_h * (
+                waterfall_diagonal_row + diagonal_index // tileset_cols
+            )
         tile = Image.open(tile_filenames[k])
         tile_sheet_water.alpha_composite(tile, (target_x, target_y))
-        anchor_y = tile_water_offset if k < 8 else tile_floor_center_h
+        anchor_y = (
+            tile_floor_center_h
+            if 8 <= k < waterfall_legacy_tiles
+            else tile_water_offset
+        )
         tile_defs_water.append((tile_id, target_x, target_y, tile_w, tile_h,
                                 int(tile_w / 2), anchor_y))
         tile_id += 1
-        target_x += tile_w
 
 tile_sheet_water.save(tile_sheet_water_filename)
 

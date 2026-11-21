@@ -1,5 +1,5 @@
-# allow: SIZE_OK — one Blender-process renderer owns one atomic 12-frame family.
-"""Render the three modular grassland waterfall tiles in four directions."""
+# allow: SIZE_OK — one Blender-process renderer owns one atomic 28-frame family.
+"""Render the modular grassland waterfall tiles in four directions."""
 import argparse
 import json
 import os
@@ -15,9 +15,17 @@ import resolve_textures  # noqa: E402
 
 HEIGHT = 1.2001953125
 TILE_WIDTH = 1.50075
-FRAME_NAMES = ("Waterfall Top", "Waterfall Repeat", "Waterfall Bubbles")
+LEGACY_FRAME_NAMES = ("Waterfall Top", "Waterfall Repeat", "Waterfall Bubbles")
+DIAGONAL_FRAME_NAMES = (
+    "Waterfall Diagonal Small Top",
+    "Waterfall Diagonal Small Repeat",
+    "Waterfall Diagonal Large Top",
+    "Waterfall Diagonal Large Repeat",
+)
+FRAME_NAMES = LEGACY_FRAME_NAMES + DIAGONAL_FRAME_NAMES
 # Authored flow is local +Y. With this camera world +X projects southeast.
 DIRECTIONS = (("SE", -90.0), ("NE", 0.0), ("NW", 90.0), ("SW", 180.0))
+FRAME_COUNT = len(FRAME_NAMES) * len(DIRECTIONS)
 CAMERA_MATRIX = Matrix((
     (0.7071067691, -0.3535533845, 0.6123724579, 5.0),
     (0.7071067691, 0.3535533547, -0.6123724579, -5.0),
@@ -34,6 +42,9 @@ def parse_args():
     parser.add_argument("--material", action="store_true")
     parser.add_argument("--noblack", action="store_true")
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--new-only", action="store_true",
+                        help="render only the four diagonal modules while retaining "
+                             "their canonical frame numbers")
     parser.add_argument("--payload-root")
     parser.add_argument("--preview")
     parser.add_argument("--balanced-lighting", action="store_true")
@@ -148,6 +159,20 @@ def material_tree(scene, view_layer, args):
     group.links.new(combine.outputs[0], output.inputs[0])
 
 
+def ground_z_ranges():
+    """Return coalesced frame ranges using the straight waterfall reference height."""
+    ranges = []
+    for module_index, name in enumerate(FRAME_NAMES):
+        start = module_index * len(DIRECTIONS) + 1
+        end = start + len(DIRECTIONS) - 1
+        ground_z = 0.0 if name == "Waterfall Bubbles" else HEIGHT
+        if ranges and ranges[-1][2] == ground_z and ranges[-1][1] + 1 == start:
+            ranges[-1][1] = end
+        else:
+            ranges.append([start, end, ground_z])
+    return ranges
+
+
 def write_calibration(scene, out_dir, payload_dir, divisor, material_info=None):
     camera = scene.camera
     frame = camera.data.view_frame(scene=scene)
@@ -164,14 +189,16 @@ def write_calibration(scene, out_dir, payload_dir, divisor, material_info=None):
         "payload_dir": payload_dir,
         "texels_per_bu": texels_per_bu,
         "ground_z": 0.0,
-        "ground_z_ranges": [[1, 8, HEIGHT], [9, 12, 0.0]],
+        "ground_z_ranges": ground_z_ranges(),
         "raw_to_final_scale": 1.0,
         "screen_px_per_texel": float(divisor),
         "resolution_divisor": divisor,
         "resolution": [scene.render.resolution_x, scene.render.resolution_y],
-        "frames": [1, 12],
+        "frames": [1, FRAME_COUNT],
         "camera_matrix_world": matrix,
-        "camera_matrix_by_frame": {str(frame_no): matrix for frame_no in range(1, 13)},
+        "camera_matrix_by_frame": {
+            str(frame_no): matrix for frame_no in range(1, FRAME_COUNT + 1)
+        },
         "camera_moves": False,
         "screen_up_dot_world_z": float(screen_up.z),
         "screen_right_dot_world_z": float(screen_right.z),
@@ -185,6 +212,8 @@ def write_calibration(scene, out_dir, payload_dir, divisor, material_info=None):
 
 def main():
     args = parse_args()
+    if args.new_only and (args.payload or args.material):
+        raise SystemExit("--new-only is a colour-preview shortcut; payload/material passes must render all frames")
     scene = bpy.context.scene
     view_layer = scene.view_layers[0]
     resolve_textures.resolve()
@@ -243,8 +272,10 @@ def main():
     preview_images = []
     written = 0
     for module_index, name in enumerate(FRAME_NAMES):
+        if args.new_only and name not in DIAGONAL_FRAME_NAMES:
+            continue
         for direction_index, (direction, spin) in enumerate(DIRECTIONS):
-            frame_no = module_index * 4 + direction_index + 1
+            frame_no = module_index * len(DIRECTIONS) + direction_index + 1
             if args.preview and direction != "SE":
                 continue
             clones = clone_module(name, spin, temp)
