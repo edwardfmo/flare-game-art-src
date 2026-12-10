@@ -77,13 +77,23 @@ GROUND_Z = {
     # and so is not rendered; the range is kept so any stale frame still decodes.
     "grassland_walls_no_water": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
                                  [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z]],
+    # The snow cliffs, waterline pieces and slopes are the same meshes as
+    # grassland's (identical heights and footprints; only materials differ, and
+    # the grassland slope file was the source of snowplains_slopes.blend), with
+    # the same 26-frame groups, so they share grassland's anchors.
+    "snowplains_slopes": GRASSLAND_SLOPE_TOP_Z,
+    "snowplains_walls": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
+                         [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z]],
+    "snowplains_walls_no_water": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
+                                  [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z]],
 }
 
-# grassland_walls_no_water frames 53-78 are the second water animation state.
+# The *_walls_no_water frames 53-78 are the second water animation state.
 # These tiles carry no water, so that state duplicates the first exactly: the
 # render stops at 52 and createTilesheets.py leaves its sheet region empty.
 RENDER_FRAME_END = {
     "grassland_walls_no_water": 52,
+    "snowplains_walls_no_water": 52,
 }
 
 

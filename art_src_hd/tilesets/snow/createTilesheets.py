@@ -29,8 +29,16 @@ tiled_path = output_path + "../../../../tiled/tilesheets/"
 os.makedirs(tiled_path, exist_ok=True)
 
 tileset_cols = 16
-tileset_rows = 18
-tileset_tiled_rows = 8
+# Rows 0-17 are the original snowplains layout. Rows 23-26 hold the 1-level
+# cliffs and the slopes at the same rows as tileset_grassland, so a TileSet
+# built against grassland's coordinates for those roles reads snow unchanged.
+# Rows 18-22 stay empty for that alignment, and row 27 is reserved for the
+# layered cave/mine entrances that grassland appends there.
+tileset_rows = 28
+# snowplains_walls.blend renders 78 frames: 26 dry, then two 26-frame water
+# states. Bounding the loops to it keeps any later appended frames out.
+walls_blend_frames = 78
+tileset_tiled_rows = 10
 tileset_tiled_water_rows = 4
 tileset_tiled_structures_rows = 4
 tileset_tiled_trees_rows = 4
@@ -151,10 +159,12 @@ tile_id = tileset_cols * 3
 
 tile_filenames = sorted(glob.glob(output_path + "walls/*.png"))
 
-for i in range(0, len(tile_filenames)):
+# Frames 1-26: the 24 original shapes plus the two diagonals (frames 25-26,
+# two convex corners on opposite sides of one cell), as in grassland.
+for i in range(0, min(len(tile_filenames), walls_blend_frames)):
     tile = Image.open(tile_filenames[i])
 
-    if i == 24:
+    if i == 26:
         break
 
     tile_sheet.alpha_composite(tile, (target_x, target_y))
@@ -229,9 +239,11 @@ for i in range(0, len(tile_filenames)):
         target_y += tile_h
 
 # tent
-target_x = tile_w * 8
+# Columns 8-9 of this row now hold the two diagonal walls, so the tent starts
+# at column 10, as in grassland.
+target_x = tile_w * 10
 target_y = tile_h * 3
-tile_id = (tileset_cols * 4) + 8
+tile_id = (tileset_cols * 4) + 10
 
 tall_slices = 3
 tall_slice_w = int(tile_w/2)
@@ -462,13 +474,19 @@ for i in range(0, len(tile_filenames)):
 
 
 # water walls
+# Laid out exactly as tileset_grassland_water: the blend renders 26-tile groups
+# (markers at frames 27/53), but the splits stay at 24/48 because that is the
+# layout the game's TileSet coordinates were built against for grassland, and
+# keeping it identical lets the snow atlas reuse them. Those splits pair frames
+# two apart across the water states, so no Flare animation is emitted for these
+# tiles (as in grassland, whose map supplies the water under them instead).
 target_x = 0
 target_y = 0
 tile_id = tileset_cols * 9
 
 tile_filenames = sorted(glob.glob(output_path + "walls/*.png"))
 
-for i in range(0, len(tile_filenames)):
+for i in range(0, min(len(tile_filenames), walls_blend_frames)):
     tile = Image.open(tile_filenames[i])
 
     if i < 24:
@@ -481,16 +499,11 @@ for i in range(0, len(tile_filenames)):
 
         if tile_id not in blank_tiles:
             tile_defs_water.append((tile_id, target_x, target_y + tile_short_offset, tile_w, tile_short_offset, int(tile_w/2), tile_water_offset - tile_short_offset))
-
-        anim_defs_water[tile_id] = [(target_x, target_y + tile_short_offset, water_anim_frame_time)]
     else:
         if i == 48:
             target_x = 0
             target_y = tile_h * 4
             tile_id = tileset_cols * 9
-
-        if tile_id in anim_defs_water:
-            anim_defs_water[tile_id].append((target_x, target_y + tile_short_offset, water_anim_frame_time))
 
     tile_sheet_water.alpha_composite(tile, (target_x, target_y))
 
@@ -1411,6 +1424,55 @@ for i in range(0, len(tile_filenames)):
         target_x = 0
         target_y += tile_h
 
+
+
+# walls, no water variant (1-level cliffs)
+# snowplains_walls_no_water.blend renders 26-tile groups like
+# snowplains_walls.blend; its water-group frames 27-52 are the waterline pieces
+# with the water plane deleted and dry rock, i.e. cliffs one level high.
+# These are composited onto the sheets only; no tilesetdef entries are emitted.
+target_x = 0
+target_y = 0
+tiled_y_offset = tile_h * 8
+sheet_y_offset = tile_h * 23
+
+tile_filenames = sorted(glob.glob(output_path + "walls_no_water/*.png"))
+
+for i in range(0, len(tile_filenames)):
+    if i < 26:
+        continue
+    # Frames 53-78 are the second water animation state. These tiles carry no
+    # water, so that state is a byte-for-byte duplicate of the first and is not
+    # rendered or composited; its sheet region is left empty so tile ids either
+    # side of it keep their positions.
+    if i >= 52:
+        break
+
+    tile = Image.open(tile_filenames[i])
+    tile_sheet_tiled.alpha_composite(tile, (target_x, target_y + tiled_y_offset))
+    tile_sheet.alpha_composite(tile, (target_x, target_y + sheet_y_offset))
+
+    target_x += tile_w
+    if target_x >= (tile_w * tileset_cols):
+        target_x = 0
+        target_y += tile_h
+
+# slopes
+# The slope renders are two tiles wide, so these sit 8 per row.
+target_x = 0
+target_y = tile_h * 25
+
+tile_filenames = sorted(glob.glob(output_path + "walls_slopes/*.png"))
+
+for i in range(0, len(tile_filenames)):
+    tile = Image.open(tile_filenames[i])
+
+    tile_sheet.alpha_composite(tile, (target_x, target_y))
+
+    target_x += tile_w * 2
+    if target_x >= (tile_w * tileset_cols):
+        target_x = 0
+        target_y += tile_h
 
 
 # save the tilesheet files
