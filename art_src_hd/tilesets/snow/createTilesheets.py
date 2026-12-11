@@ -52,6 +52,9 @@ tall_water_row = 10
 tall_water_tile_id = 752
 waterfall_row = 8
 waterfall_tile_id = tall_water_tile_id + tall_water_tiles
+# The split cave/mine entrance pieces sit in atlas row 27 like grassland's,
+# but snow's ids 432-447 are already taken, so they continue after 805.
+exit_tile_id = 808
 waterfall_legacy_tiles = 12
 waterfall_diagonal_tiles = 16
 waterfall_diagonal_row = 12
@@ -1497,6 +1500,81 @@ for i in range(0, len(tile_filenames)):
     if target_x >= (tile_w * tileset_cols):
         target_x = 0
         target_y += tile_h
+
+
+# Layered cave/mine entrances. One appended row contains four shared top
+# pieces, eight cave/mine-specific middle pieces, and four shared bottom
+# pieces. Top and bottom are authored as true world-space left/right meshes;
+# the middle keeps the legacy three-strip packing used by the original exits.
+exit_row = 27
+target_x = 0
+target_y = tile_h * exit_row
+tile_id = exit_tile_id
+exit_filenames = sorted(glob.glob(output_path + "exit_parts/*.png"))
+if len(exit_filenames) < 12:
+    raise SystemExit(
+        "snowplains atlas is missing split entrance frames: expected 12 in %s, got %d"
+        % (output_path + "exit_parts", len(exit_filenames))
+    )
+
+
+def exit_border_crop(tile, left_hd, top_hd):
+    left = int(round(left_hd * tile_w / 192.0))
+    top = int(round(top_hd * tile_h / 384.0))
+    return tile.crop((left, top, left + tile_w, top + tile_h))
+
+
+# exit_parts.py projects the wide capture's world origin to (201, 360) at HD.
+# The two cell centers are x=153/249, y=360 +/- 24. Top frames rise by
+# 192 px and use a 96 px atlas anchor; bottom frames use a 336 px anchor.
+top_border_crops = ((57, 96), (153, 48), (57, 48), (153, 96))
+bottom_border_crops = ((57, 48), (153, 0), (57, 0), (153, 48))
+
+# Shared top: source frames 1-4.
+for index, crop_origin in enumerate(top_border_crops):
+    tile = exit_border_crop(Image.open(exit_filenames[index]), *crop_origin)
+    tile_sheet.alpha_composite(tile, (target_x, target_y))
+    tile_defs.append((tile_id, target_x, target_y, tile_w, tile_h,
+                      int(tile_w / 2), tile_floor_center_h))
+    tile_id += 1
+    target_x += tile_w
+
+# Cave/mine middles: source frames 5-8, two atlas pieces per direction.
+tall_slices = 3
+tall_slice_w = int(tile_w / 2)
+for source_index in range(4, 8):
+    corner_slice = 0 if source_index in (4, 6) else 1
+    tile = Image.open(exit_filenames[source_index])
+    top_pad = tile_h - tile.size[1]
+    for strip in range(tall_slices):
+        if strip == corner_slice:
+            offset_x = 0
+            offset_y = 0
+        elif strip > corner_slice:
+            offset_x = tall_slice_w
+            offset_y = abs(strip - corner_slice - 1) * tile_large_offset_step
+        else:
+            offset_x = 0
+            offset_y = abs(strip - corner_slice) * tile_large_offset_step
+        cropped = tile.crop((strip * tall_slice_w, 0,
+                             (strip + 1) * tall_slice_w,
+                             tile_h - offset_y))
+        tile_sheet.alpha_composite(
+            cropped, (target_x + offset_x, target_y + offset_y + top_pad))
+        if strip < corner_slice or strip >= corner_slice + 1:
+            tile_defs.append((tile_id, target_x, target_y, tile_w, tile_h,
+                              int(tile_w / 2), tile_floor_center_h))
+            tile_id += 1
+            target_x += tile_w
+
+# Shared notched bottom: source frames 9-12.
+for index, crop_origin in enumerate(bottom_border_crops):
+    tile = exit_border_crop(Image.open(exit_filenames[8 + index]), *crop_origin)
+    tile_sheet.alpha_composite(tile, (target_x, target_y))
+    tile_defs.append((tile_id, target_x, target_y, tile_w, tile_h,
+                      int(tile_w / 2), tile_floor_center_h))
+    tile_id += 1
+    target_x += tile_w
 
 
 # save the tilesheet files

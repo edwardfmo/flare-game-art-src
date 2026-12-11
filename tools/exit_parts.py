@@ -1,9 +1,13 @@
-"""Render the split grassland cave/mine entrance family.
+"""Render a tileset's split cave/mine entrance family.
 
 Twelve source frames become sixteen atlas tiles:
   1-4   shared top: left/right in two directions
   5-8   cave/mine middles: two directions (packed to two atlas tiles each)
   9-12  shared bottom: left/right in two directions
+
+The pieces live in the blend's ExitSemanticParts collection and are chosen by
+their exit_semantic_part / exit_variant / tile_piece tags, so each tileset can
+name its terrain pieces after its own ground (TopGrass, TopSnow, ...).
 """
 import argparse
 import json
@@ -21,7 +25,6 @@ import resolve_textures  # noqa: E402
 from payload_capture import hide_shadow_catchers  # noqa: E402
 
 
-KEY = "grassland_exit_parts"
 TOP_Z = 2.39
 FRAME_COUNT = 12
 WIDE_WIDTH = 402
@@ -36,20 +39,41 @@ TWO_LAYER_RISE_HD = 192
 # The open cave-floor edge is at this local height in both middle meshes.
 THRESHOLD_LOCAL_Z = 0.00304
 
+# (output frame, scene frame, part, variant or tile piece, wide capture)
 SPECS = (
-    (1, 1, ("ExitShared_TopBand_Left", "ExitShared_TopGrass_Left"), True),
-    (2, 1, ("ExitShared_TopBand_Right", "ExitShared_TopGrass_Right"), True),
-    (3, 2, ("ExitShared_TopBand_Left", "ExitShared_TopGrass_Left"), True),
-    (4, 2, ("ExitShared_TopBand_Right", "ExitShared_TopGrass_Right"), True),
-    (5, 1, ("CaveExit_MiddleShell", "CaveExit_MiddleDetails"), False),
-    (6, 2, ("CaveExit_MiddleShell", "CaveExit_MiddleDetails"), False),
-    (7, 3, ("MineExit_MiddleShell", "MineExit_MiddleDetails"), False),
-    (8, 4, ("MineExit_MiddleShell", "MineExit_MiddleDetails"), False),
-    (9, 1, ("ExitShared_BottomGrass_Left",), True),
-    (10, 1, ("ExitShared_BottomGrass_Right",), True),
-    (11, 2, ("ExitShared_BottomGrass_Left",), True),
-    (12, 2, ("ExitShared_BottomGrass_Right",), True),
+    (1, 1, "top", "left", True),
+    (2, 1, "top", "right", True),
+    (3, 2, "top", "left", True),
+    (4, 2, "top", "right", True),
+    (5, 1, "middle", "cave", False),
+    (6, 2, "middle", "cave", False),
+    (7, 3, "middle", "mine", False),
+    (8, 4, "middle", "mine", False),
+    (9, 1, "bottom", "left", True),
+    (10, 1, "bottom", "right", True),
+    (11, 2, "bottom", "left", True),
+    (12, 2, "bottom", "right", True),
 )
+
+
+def family_key():
+    """grassland_exits.blend -> grassland_exit_parts, snowplains_exits.blend ->
+    snowplains_exit_parts."""
+    stem = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
+    return stem.replace("_exits", "") + "_exit_parts"
+
+
+def spec_objects(objects, part, selector):
+    chosen = []
+    for obj in objects:
+        if obj.get("exit_semantic_part") != part:
+            continue
+        key = "exit_variant" if part == "middle" else "tile_piece"
+        if obj.get(key) == selector:
+            chosen.append(obj)
+    if not chosen:
+        raise SystemExit("no %s/%s exit part in %s" % (part, selector, bpy.data.filepath))
+    return {obj.name for obj in chosen}
 
 
 def parse_args():
@@ -173,7 +197,7 @@ def write_calibration(scene, colour_dir, payload_dir, divisor, texels_per_bu,
     screen_up = scene.camera.matrix_world.to_quaternion() @ Vector((0.0, 1.0, 0.0))
     screen_right = scene.camera.matrix_world.to_quaternion() @ Vector((1.0, 0.0, 0.0))
     data = {
-        "key": KEY,
+        "key": family_key(),
         "blend": bpy.data.filepath,
         "colour_dir": colour_dir,
         "payload_dir": payload_dir,
@@ -247,7 +271,7 @@ def main():
         "exit_parts")
     payload_root = args.payload_root or os.path.join(
         art_dir, "payload_noblack" if args.noblack else "payload", args.quality)
-    payload_dir = os.path.join(payload_root, KEY)
+    payload_dir = os.path.join(payload_root, family_key())
 
     if args.material:
         material_tree(scene, view_layer, args)
@@ -277,7 +301,8 @@ def main():
 
     written = 0
     matrices = {}
-    for output_frame, scene_frame, visible_names, wide in SPECS:
+    for output_frame, scene_frame, part, selector, wide in SPECS:
+        visible_names = spec_objects(part_objects, part, selector)
         scene.frame_set(scene_frame)
         for obj in part_objects:
             obj.hide_render = obj.name not in visible_names

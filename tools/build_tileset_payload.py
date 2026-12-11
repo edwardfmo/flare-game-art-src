@@ -55,7 +55,10 @@ WATERFALL_BLENDS = {
     "snow": os.path.join(TILESETS, "snow", "snowplains_water.blend"),
 }
 WATERFALL_RENDERER = os.path.join(TOOLS, "waterfall_frames.py")
-EXIT_PARTS_BLEND = os.path.join(TILESETS, "grassland", "grassland_exits.blend")
+EXIT_PARTS_BLENDS = {
+    "grassland": os.path.join(TILESETS, "grassland", "grassland_exits.blend"),
+    "snow": os.path.join(TILESETS, "snow", "snowplains_exits.blend"),
+}
 EXIT_PARTS_RENDERER = os.path.join(TOOLS, "exit_parts.py")
 TALL_WATER_BLENDS = {
     "grassland": os.path.join(TILESETS, "grassland", "grassland_walls.blend"),
@@ -220,9 +223,9 @@ def render_waterfall(quality, noblack=False, payload=False, material=False,
 
 
 def render_exit_parts(quality, noblack=False, payload=False, material=False,
-                      force=False, noshadow=False):
+                      force=False, noshadow=False, tileset="grassland"):
     """Render the layered cave/mine entrance family appended to the main atlas."""
-    cmd = [blender(), "-b", EXIT_PARTS_BLEND, "--python-exit-code", "1",
+    cmd = [blender(), "-b", EXIT_PARTS_BLENDS[tileset], "--python-exit-code", "1",
            "--python", EXIT_PARTS_RENDERER, "--", "--quality", quality]
     if noblack:
         cmd.append("--noblack")
@@ -230,15 +233,15 @@ def render_exit_parts(quality, noblack=False, payload=False, material=False,
         cmd.append("--noshadow")
     if payload:
         cmd += ["--payload", "--payload-root",
-                payload_root("grassland", noblack, quality, noshadow)]
+                payload_root(tileset, noblack, quality, noshadow)]
     if material:
         cmd += ["--material", "--payload-root",
-                payload_root("grassland", noblack, quality, noshadow),
+                payload_root(tileset, noblack, quality, noshadow),
                 "--ao-distance", repr(AO_DISTANCE),
                 "--ao-samples", str(AO_SAMPLES)]
     if force:
         cmd.append("--force")
-    proc = subprocess.run(cmd, cwd=os.path.dirname(EXIT_PARTS_BLEND),
+    proc = subprocess.run(cmd, cwd=os.path.dirname(EXIT_PARTS_BLENDS[tileset]),
                           capture_output=True, text=True)
     for line in proc.stdout.splitlines():
         if line.startswith("EXITPARTS"):
@@ -287,14 +290,14 @@ def render_tall_water(quality, noblack=False, payload=False, material=False,
 
 def render_appended(tileset, quality, **kw):
     """Render the families a tileset's atlases append outside its blends' own
-    animation: tall water and waterfalls where the tileset has them, and
-    grassland's cave/mine entrance parts."""
+    animation: tall water, waterfalls and cave/mine entrance parts where the
+    tileset has them."""
     if tileset in TALL_WATER_BLENDS:
         render_tall_water(quality, tileset=tileset, **kw)
     if tileset in WATERFALL_BLENDS:
         render_waterfall(quality, tileset=tileset, **kw)
-    if tileset == "grassland":
-        render_exit_parts(quality, **kw)
+    if tileset in EXIT_PARTS_BLENDS:
+        render_exit_parts(quality, tileset=tileset, **kw)
 
 
 def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT,
