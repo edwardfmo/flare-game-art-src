@@ -21,6 +21,11 @@ import sys
 import bpy
 import numpy as np
 
+
+WATERFALL_CURTAIN_START_Z = 0.97
+WATERFALL_CURTAIN_FULL_Z = 0.22
+WATERFALL_NORMAL_BLEND = 0.82
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import payload_codec as codec  # noqa: E402
 import quality as quality_mod  # noqa: E402
@@ -168,6 +173,28 @@ def main():
             # would mirror most of the corpus, which MAX_FLIP_RATIO catches.
             back = good & (vn[..., 2] < 0.0)
             vn[back] *= -1.0
+
+            # The waterfall curtain is encoded with a deliberately softened
+            # normal so directional lights do not break it into dark facets.
+            # Horizontal water remains byte-for-byte on the original path;
+            # the blend starts only where the source mesh turns downward.
+            if str(c.get("key", "")).endswith("_waterfall"):
+                world_len = np.linalg.norm(wn, axis=-1)
+                world_good = world_len > 1e-6
+                abs_world_z = np.ones_like(world_len)
+                abs_world_z[world_good] = np.abs(wn[..., 2][world_good]) / world_len[world_good]
+                curtain = np.clip(
+                    (WATERFALL_CURTAIN_START_Z - abs_world_z)
+                    / (WATERFALL_CURTAIN_START_Z - WATERFALL_CURTAIN_FULL_Z),
+                    0.0, 1.0)
+                curtain = curtain * curtain * (3.0 - 2.0 * curtain)
+                blend = (curtain * WATERFALL_NORMAL_BLEND)[..., None]
+                camera_facing = np.zeros_like(vn)
+                camera_facing[..., 2] = 1.0
+                vn = vn * (1.0 - blend) + camera_facing * blend
+                ln = np.linalg.norm(vn, axis=-1)
+                good = ln > 1e-6
+                vn[good] /= ln[good][..., None]
 
             strong = a_byte >= 128
             weak = a_byte > 0

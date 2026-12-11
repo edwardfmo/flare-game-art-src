@@ -1,5 +1,10 @@
-# allow: SIZE_OK — one Blender-process renderer owns one atomic 28-frame family.
-"""Render the modular grassland waterfall tiles in four directions."""
+# allow: SIZE_OK — one Blender-process renderer owns one atomic 60-frame family.
+"""Render the modular waterfall tiles in four directions.
+
+Runs against any tileset's <name>_water.blend holding a Waterfall_Modular
+collection (grassland_water.blend, snowplains_water.blend). The payload key is
+<name>_waterfall, so each tileset's family lands in its own payload directory.
+"""
 import argparse
 import json
 import os
@@ -12,20 +17,46 @@ from mathutils import Matrix, Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quality as quality_mod  # noqa: E402
 import resolve_textures  # noqa: E402
+from payload_capture import hide_shadow_catchers  # noqa: E402
 
 HEIGHT = 1.2001953125
 TILE_WIDTH = 1.50075
-LEGACY_FRAME_NAMES = ("Waterfall Top", "Waterfall Repeat", "Waterfall Bubbles")
+BUBBLE_FRAME_NAME = "Waterfall Bubbles"
+LEGACY_FRAME_NAMES = ("Waterfall Top", "Waterfall Repeat", BUBBLE_FRAME_NAME)
 DIAGONAL_FRAME_NAMES = (
     "Waterfall Diagonal Small Top",
     "Waterfall Diagonal Small Repeat",
     "Waterfall Diagonal Large Top",
     "Waterfall Diagonal Large Repeat",
 )
-FRAME_NAMES = LEGACY_FRAME_NAMES + DIAGONAL_FRAME_NAMES
+BASE_FRAME_NAMES = LEGACY_FRAME_NAMES + DIAGONAL_FRAME_NAMES
+ANIMATED_FRAME_NAMES = (
+    "Waterfall Top",
+    "Waterfall Repeat",
+    "Waterfall Diagonal Small Top",
+    "Waterfall Diagonal Small Repeat",
+    "Waterfall Diagonal Large Top",
+    "Waterfall Diagonal Large Repeat",
+)
+# Preserve the original 28 frame numbers. The six phase-two modules are
+# appended afterwards, followed by bubble phases two and three.
+FRAME_SPECS = tuple((name, 0) for name in BASE_FRAME_NAMES) + tuple(
+    (name, 1) for name in ANIMATED_FRAME_NAMES
+) + ((BUBBLE_FRAME_NAME, 1), (BUBBLE_FRAME_NAME, 2))
 # Authored flow is local +Y. With this camera world +X projects southeast.
 DIRECTIONS = (("SE", -90.0), ("NE", 0.0), ("NW", 90.0), ("SW", 180.0))
-FRAME_COUNT = len(FRAME_NAMES) * len(DIRECTIONS)
+# The foam strip is directionless, so four screen-space axes cover all eight
+# waterfall facings. The diagonal variants follow the 2:1 isometric tile
+# edges (screen-space +/-26.565 degrees), not geometric 45-degree diagonals.
+# Through CAMERA_MATRIX those tile-edge axes are world +X and +Y.
+BUBBLE_DIRECTIONS = (
+    ("H", 45.0),
+    ("V", -45.0),
+    ("D_POS", 90.0),
+    ("D_NEG", 0.0),
+)
+BUBBLE_FRAME_SAMPLES = (1, 7, 13)
+FRAME_COUNT = len(FRAME_SPECS) * len(DIRECTIONS)
 CAMERA_MATRIX = Matrix((
     (0.7071067691, -0.3535533845, 0.6123724579, 5.0),
     (0.7071067691, 0.3535533547, -0.6123724579, -5.0),
@@ -41,10 +72,14 @@ def parse_args():
     parser.add_argument("--payload", action="store_true")
     parser.add_argument("--material", action="store_true")
     parser.add_argument("--noblack", action="store_true")
+    parser.add_argument("-noshadow", "--noshadow", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--new-only", action="store_true",
                         help="render only the four diagonal modules while retaining "
                              "their canonical frame numbers")
+    parser.add_argument("--bubble-only", action="store_true",
+                        help="render only the three foam phases in four orientations "
+                             "while retaining canonical frame numbers")
     parser.add_argument("--payload-root")
     parser.add_argument("--preview")
     parser.add_argument("--balanced-lighting", action="store_true")
@@ -112,10 +147,34 @@ def clone_module(name, spin, collection):
             clone = child.copy()
             clone.data = child.data.copy()
             clone.parent = None
+            # Freeze the source's evaluated pose into this render clone. If an
+            # animated child keeps its action, dependency-graph evaluation
+            # overwrites the directional matrix assigned below.
+            clone.animation_data_clear()
             collection.objects.link(clone)
             clone.matrix_world = transform @ child.matrix_local
             clones.append(clone)
     return clones
+
+
+def set_waterfall_phase(phase):
+    """Apply the two authored water phases to the dedicated waterfall shaders."""
+    offset = float(phase)
+    noise_phase = 0.72 * phase
+    for material_name in ("Waterfall Animated Top", "Waterfall Animated Curtain"):
+        material = bpy.data.materials.get(material_name)
+        if material is None or material.node_tree is None:
+            raise SystemExit("missing production waterfall material: %s" % material_name)
+        nodes = material.node_tree.nodes
+        mapping = nodes.get("Mapping")
+        if mapping is not None:
+            mapping.inputs["Location"].default_value.y = offset
+        streak = nodes.get("WF_Streak_Noise")
+        if streak is not None:
+            streak.inputs["W"].default_value = noise_phase
+        lip = nodes.get("WF_Jagged_Lip_Noise")
+        if lip is not None:
+            lip.inputs["W"].default_value = noise_phase
 
 
 def payload_tree(scene, view_layer):
@@ -142,6 +201,7 @@ def material_tree(scene, view_layer, args):
     scene.world.light_settings.distance = args.ao_distance
     view_layer.use_pass_ambient_occlusion = True
     view_layer.use_pass_emit = True
+    view_layer.use_pass_normal = True
     group = bpy.data.node_groups.new("WaterfallMaterial", "CompositorNodeTree")
     group.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
     scene.compositing_node_group = group
@@ -149,10 +209,38 @@ def material_tree(scene, view_layer, args):
     layers = group.nodes.new("CompositorNodeRLayers")
     layers.scene, layers.layer = scene, view_layer.name
     bw = group.nodes.new("CompositorNodeRGBToBW")
+    separate = group.nodes.new("CompositorNodeSeparateColor")
+    separate.mode = "RGB"
+    abs_z = group.nodes.new("ShaderNodeMath")
+    abs_z.operation = "ABSOLUTE"
+    subtract_min = group.nodes.new("ShaderNodeMath")
+    subtract_min.operation = "SUBTRACT"
+    subtract_min.inputs[1].default_value = 0.22
+    normalise = group.nodes.new("ShaderNodeMath")
+    normalise.operation = "DIVIDE"
+    normalise.inputs[1].default_value = 0.75
+    normalise.use_clamp = True
+    invert = group.nodes.new("ShaderNodeMath")
+    invert.operation = "SUBTRACT"
+    invert.inputs[0].default_value = 1.0
+    soften = group.nodes.new("ShaderNodeMath")
+    soften.operation = "MULTIPLY"
+    soften.inputs[1].default_value = 0.80
+    ao_mix = group.nodes.new("ShaderNodeMixRGB")
+    ao_mix.blend_type = "MIX"
+    ao_mix.inputs[2].default_value = (1.0, 1.0, 1.0, 1.0)
     combine = group.nodes.new("CompositorNodeCombineColor")
     combine.mode = "RGB"
     output = group.nodes.new("NodeGroupOutput")
-    group.links.new(layers.outputs["Ambient Occlusion"], combine.inputs["Red"])
+    group.links.new(layers.outputs["Normal"], separate.inputs[0])
+    group.links.new(separate.outputs["Blue"], abs_z.inputs[0])
+    group.links.new(abs_z.outputs[0], subtract_min.inputs[0])
+    group.links.new(subtract_min.outputs[0], normalise.inputs[0])
+    group.links.new(normalise.outputs[0], invert.inputs[1])
+    group.links.new(invert.outputs[0], soften.inputs[0])
+    group.links.new(soften.outputs[0], ao_mix.inputs[0])
+    group.links.new(layers.outputs["Ambient Occlusion"], ao_mix.inputs[1])
+    group.links.new(ao_mix.outputs[0], combine.inputs["Red"])
     group.links.new(layers.outputs["Emission"], bw.inputs[0])
     group.links.new(bw.outputs[0], combine.inputs["Green"])
     group.links.new(layers.outputs["Alpha"], combine.inputs["Alpha"])
@@ -162,15 +250,23 @@ def material_tree(scene, view_layer, args):
 def ground_z_ranges():
     """Return coalesced frame ranges using the straight waterfall reference height."""
     ranges = []
-    for module_index, name in enumerate(FRAME_NAMES):
+    for module_index, (name, _phase) in enumerate(FRAME_SPECS):
         start = module_index * len(DIRECTIONS) + 1
         end = start + len(DIRECTIONS) - 1
-        ground_z = 0.0 if name == "Waterfall Bubbles" else HEIGHT
+        ground_z = 0.0 if name == BUBBLE_FRAME_NAME else HEIGHT
         if ranges and ranges[-1][2] == ground_z and ranges[-1][1] + 1 == start:
             ranges[-1][1] = end
         else:
             ranges.append([start, end, ground_z])
     return ranges
+
+
+def family_key():
+    """grassland_water.blend -> grassland_waterfall, and so on per tileset."""
+    stem = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
+    if stem.endswith("_water"):
+        stem = stem[:-len("_water")]
+    return stem + "_waterfall"
 
 
 def write_calibration(scene, out_dir, payload_dir, divisor, material_info=None):
@@ -183,7 +279,7 @@ def write_calibration(scene, out_dir, payload_dir, divisor, material_info=None):
     texels_per_bu = effective_y / view_h * abs(screen_up.z)
     matrix = [[float(value) for value in row] for row in camera.matrix_world]
     data = {
-        "key": "grassland_waterfall",
+        "key": family_key(),
         "blend": bpy.data.filepath,
         "colour_dir": out_dir,
         "payload_dir": payload_dir,
@@ -212,8 +308,9 @@ def write_calibration(scene, out_dir, payload_dir, divisor, material_info=None):
 
 def main():
     args = parse_args()
-    if args.new_only and (args.payload or args.material):
-        raise SystemExit("--new-only is a colour-preview shortcut; payload/material passes must render all frames")
+    if (args.new_only or args.bubble_only) and (args.payload or args.material):
+        raise SystemExit("partial render switches are colour-preview shortcuts; "
+                         "payload/material passes must render all frames")
     scene = bpy.context.scene
     view_layer = scene.view_layers[0]
     resolve_textures.resolve()
@@ -223,6 +320,8 @@ def main():
     scene.camera.data.ortho_scale = 2.05
     if args.balanced_lighting or not (args.payload or args.material):
         configure_balanced_lighting(scene, args.balanced_energy)
+    if args.noshadow:
+        hide_shadow_catchers(scene)
     scene.render.resolution_x, scene.render.resolution_y = 192, 384
     scene.render.resolution_percentage = 100
     divisor = quality_mod.divisor(args.quality)
@@ -238,12 +337,12 @@ def main():
     scene.collection.children.link(temp)
 
     base_output = os.path.join(os.path.dirname(bpy.data.filepath),
-                               quality_mod.output_dirname(args.quality, args.noblack),
+                               quality_mod.output_dirname(args.quality, args.noblack, args.noshadow),
                                "waterfall")
     payload_root = args.payload_root or os.path.join(os.path.dirname(bpy.data.filepath),
                                                       "payload_noblack" if args.noblack else "payload",
                                                       args.quality)
-    payload_dir = os.path.join(payload_root, "grassland_waterfall")
+    payload_dir = os.path.join(payload_root, family_key())
     preview_dir = os.path.join("/tmp/opencode", "waterfall_preview_frames")
     if args.material:
         material_tree(scene, view_layer, args)
@@ -271,12 +370,21 @@ def main():
 
     preview_images = []
     written = 0
-    for module_index, name in enumerate(FRAME_NAMES):
+    for module_index, (name, phase) in enumerate(FRAME_SPECS):
         if args.new_only and name not in DIAGONAL_FRAME_NAMES:
             continue
-        for direction_index, (direction, spin) in enumerate(DIRECTIONS):
+        if args.bubble_only and name != BUBBLE_FRAME_NAME:
+            continue
+        if name == BUBBLE_FRAME_NAME:
+            scene.frame_set(BUBBLE_FRAME_SAMPLES[phase])
+            directions = BUBBLE_DIRECTIONS
+        else:
+            scene.frame_set(1 if phase == 0 else 17)
+            set_waterfall_phase(phase)
+            directions = DIRECTIONS
+        for direction_index, (direction, spin) in enumerate(directions):
             frame_no = module_index * len(DIRECTIONS) + direction_index + 1
-            if args.preview and direction != "SE":
+            if args.preview and name != BUBBLE_FRAME_NAME and direction != "SE":
                 continue
             clones = clone_module(name, spin, temp)
             for clone in clones:

@@ -41,6 +41,7 @@ def parse_args():
                    help="delete every face using this material before rendering")
     p.add_argument("--also-colour", action="store_true",
                    help="render the colour pass too, into an output_noblack tree")
+    p.add_argument("-noshadow", "--noshadow", action="store_true")
     p.add_argument("--material", action="store_true",
                    help="also render the AO + emission material pass")
     p.add_argument("--ao-distance", type=float, default=1.0)
@@ -108,7 +109,16 @@ def strip_material(name):
     return removed
 
 
-def variant_dir(path, quality, noblack=False):
+def hide_shadow_catchers(scene):
+    """Omit shadow-only ground meshes and keep the scene lighting intact."""
+    for obj in scene.objects:
+        if obj.type == 'MESH' and (
+                obj.is_shadow_catcher or obj.name.split(".")[0] in
+                {"ShadowPlane", "ShadowCatcher"}):
+            obj.hide_render = True
+
+
+def variant_dir(path, quality, noblack=False, noshadow=False):
     """Retarget an `output*` path component at one quality/variant tree.
 
     Matching on the exact string "output" was only correct while HD was the
@@ -119,7 +129,7 @@ def variant_dir(path, quality, noblack=False):
     parts = os.path.normpath(path).split(os.sep)
     for i, part in enumerate(parts):
         if part.startswith("output"):
-            parts[i] = quality_mod.output_dirname(quality, noblack)
+            parts[i] = quality_mod.output_dirname(quality, noblack, noshadow)
     return os.sep.join(parts)
 
 
@@ -251,8 +261,10 @@ def main():
     texels_per_bu, up_dot, right_dot = calibrate(scene, camera)
 
     stripped = strip_material(args.remove_material) if args.remove_material else 0
+    if args.noshadow:
+        hide_shadow_catchers(scene)
     if args.also_colour:
-        cdir = variant_dir(colour_dir, args.quality, noblack=True)
+        cdir = variant_dir(colour_dir, args.quality, noblack=True, noshadow=args.noshadow)
         want = scene.frame_end - scene.frame_start + 1
         have = len([f for f in os.listdir(cdir) if f.lower().endswith(".png")]) \
             if os.path.isdir(cdir) else 0
@@ -375,4 +387,5 @@ def main():
           % (key, texels_per_bu, len(frames), ranges or args.ground_z, colour_dir))
 
 
-main()
+if __name__ == "__main__":
+    main()

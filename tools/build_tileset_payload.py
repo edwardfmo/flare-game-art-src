@@ -47,8 +47,21 @@ AO_SAMPLES = 64
 # to glow. The B channel is a glow mask for lava, windows and magic, so these
 # are muted before the material pass or the grass would bloom.
 EMISSION_EXCLUDE = ["Bush", "grass_006"]
-WATERFALL_BLEND = os.path.join(TILESETS, "grassland", "grassland_water.blend")
+# The modular waterfall family and the water-darkened tall walls are rendered
+# outside each blend's own animation, for every tileset that has them. Snow's
+# blends carry the same modules and meshes with snow materials.
+WATERFALL_BLENDS = {
+    "grassland": os.path.join(TILESETS, "grassland", "grassland_water.blend"),
+    "snow": os.path.join(TILESETS, "snow", "snowplains_water.blend"),
+}
 WATERFALL_RENDERER = os.path.join(TOOLS, "waterfall_frames.py")
+EXIT_PARTS_BLEND = os.path.join(TILESETS, "grassland", "grassland_exits.blend")
+EXIT_PARTS_RENDERER = os.path.join(TOOLS, "exit_parts.py")
+TALL_WATER_BLENDS = {
+    "grassland": os.path.join(TILESETS, "grassland", "grassland_walls.blend"),
+    "snow": os.path.join(TILESETS, "snow", "snowplains_walls.blend"),
+}
+TALL_WATER_RENDERER = os.path.join(TOOLS, "tall_water_frames.py")
 
 # Declared persistent ground anchors in Blender units (plan D4), never a
 # per-frame visible extremum. Any blend not listed is anchored at the world
@@ -67,6 +80,9 @@ GRASSLAND_DOCK_TOP_Z = 1.1884765625
 GROUND_Z = {
     "grassland_bridge": GRASSLAND_DOCK_TOP_Z,
     "grassland_slopes": GRASSLAND_SLOPE_TOP_Z,
+    # Frames 27-78 share the low wet-wall anchor. Their former bottom water
+    # surface is now supplied by a separate map water tile, so the second state
+    # is retained only for atlas compatibility and is not animated at runtime.
     # Frames 79-104 are the water-darkened tall walls appended by
     # tools/tall_water_frames.py. They are full-height cliffs, so they anchor on
     # the cliff top like frames 1-26, not on the low water top.
@@ -83,7 +99,8 @@ GROUND_Z = {
     # the same 26-frame groups, so they share grassland's anchors.
     "snowplains_slopes": GRASSLAND_SLOPE_TOP_Z,
     "snowplains_walls": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
-                         [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z]],
+                         [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z],
+                         [79, 104, GRASSLAND_CLIFF_TOP_Z]],
     "snowplains_walls_no_water": [[1, 26, GRASSLAND_CLIFF_TOP_Z],
                                   [27, 78, GRASSLAND_WATER_CLIFF_TOP_Z]],
 }
@@ -164,31 +181,35 @@ def expected_frames(entry):
     return entry["frames"][1] - entry["frames"][0] + 1
 
 
-def colour_dir_for(entry, quality):
+def colour_dir_for(entry, quality, noblack=False, noshadow=False):
     base = quality_mod.base_output_dir(entry["output_dir"])
     parts = base.split(os.sep)
     for i, part in enumerate(parts):
         if part == "output":
-            parts[i] = quality_mod.output_dirname(quality)
+            parts[i] = quality_mod.output_dirname(quality, noblack, noshadow)
     return os.sep.join(parts)
 
 
 def render_waterfall(quality, noblack=False, payload=False, material=False,
-                     force=False):
+                     force=False, noshadow=False, tileset="grassland"):
     """Render the modular waterfall family outside the floor-water animation."""
-    cmd = [blender(), "-b", WATERFALL_BLEND, "--python-exit-code", "1",
+    cmd = [blender(), "-b", WATERFALL_BLENDS[tileset], "--python-exit-code", "1",
            "--python", WATERFALL_RENDERER, "--", "--quality", quality,
            "--balanced-energy", "1.5"]
     if noblack:
         cmd.append("--noblack")
+    if noshadow:
+        cmd.append("--noshadow")
     if payload:
-        cmd += ["--payload", "--payload-root", payload_root("grassland", noblack, quality)]
+        cmd += ["--payload", "--payload-root",
+                payload_root(tileset, noblack, quality, noshadow)]
     if material:
-        cmd += ["--material", "--payload-root", payload_root("grassland", noblack, quality),
+        cmd += ["--material", "--payload-root",
+                payload_root(tileset, noblack, quality, noshadow),
                 "--ao-distance", repr(AO_DISTANCE), "--ao-samples", str(AO_SAMPLES)]
     if force:
         cmd.append("--force")
-    proc = subprocess.run(cmd, cwd=os.path.dirname(WATERFALL_BLEND),
+    proc = subprocess.run(cmd, cwd=os.path.dirname(WATERFALL_BLENDS[tileset]),
                           capture_output=True, text=True)
     for line in proc.stdout.splitlines():
         if line.startswith("WATERFALL"):
@@ -198,7 +219,86 @@ def render_waterfall(quality, noblack=False, payload=False, material=False,
         raise SystemExit("waterfall render failed")
 
 
-def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
+def render_exit_parts(quality, noblack=False, payload=False, material=False,
+                      force=False, noshadow=False):
+    """Render the layered cave/mine entrance family appended to the main atlas."""
+    cmd = [blender(), "-b", EXIT_PARTS_BLEND, "--python-exit-code", "1",
+           "--python", EXIT_PARTS_RENDERER, "--", "--quality", quality]
+    if noblack:
+        cmd.append("--noblack")
+    if noshadow:
+        cmd.append("--noshadow")
+    if payload:
+        cmd += ["--payload", "--payload-root",
+                payload_root("grassland", noblack, quality, noshadow)]
+    if material:
+        cmd += ["--material", "--payload-root",
+                payload_root("grassland", noblack, quality, noshadow),
+                "--ao-distance", repr(AO_DISTANCE),
+                "--ao-samples", str(AO_SAMPLES)]
+    if force:
+        cmd.append("--force")
+    proc = subprocess.run(cmd, cwd=os.path.dirname(EXIT_PARTS_BLEND),
+                          capture_output=True, text=True)
+    for line in proc.stdout.splitlines():
+        if line.startswith("EXITPARTS"):
+            print("   " + line, flush=True)
+    if proc.returncode != 0:
+        print(proc.stdout[-1500:]); print(proc.stderr[-1500:])
+        raise SystemExit("exit-parts render failed")
+
+
+def render_tall_water(quality, noblack=False, payload=False, material=False,
+                      force=False, noshadow=False, tileset="grassland"):
+    """Render frames 79-104 required by the tileset's water atlas.
+
+    These frames are derived from the dry full-height walls and therefore are
+    outside the walls blend's authored 1-78 animation range.  They must be
+    regenerated explicitly for every colour/payload/material variant; otherwise
+    createTilesheets.py retains their TileSet coordinates but composites no
+    pixels there.
+    """
+    cmd = [blender(), "-b", TALL_WATER_BLENDS[tileset], "--python-exit-code", "1",
+           "--python", TALL_WATER_RENDERER, "--", "--quality", quality]
+    if noblack:
+        cmd.append("--noblack")
+    if noshadow:
+        cmd.append("--noshadow")
+    if payload:
+        cmd += ["--payload", "--payload-root",
+                payload_root(tileset, noblack, quality, noshadow)]
+    if material:
+        cmd += ["--material", "--payload-root",
+                payload_root(tileset, noblack, quality, noshadow),
+                "--ao-distance", repr(AO_DISTANCE),
+                "--ao-samples", str(AO_SAMPLES),
+                "--emission-exclude", ",".join(EMISSION_EXCLUDE)]
+    if force:
+        cmd.append("--force")
+    proc = subprocess.run(cmd, cwd=os.path.dirname(TALL_WATER_BLENDS[tileset]),
+                          capture_output=True, text=True)
+    for line in proc.stdout.splitlines():
+        if line.startswith("TALLWATER"):
+            print("   " + line, flush=True)
+    if proc.returncode != 0:
+        print(proc.stdout[-1500:]); print(proc.stderr[-1500:])
+        raise SystemExit("tall-water render failed")
+
+
+def render_appended(tileset, quality, **kw):
+    """Render the families a tileset's atlases append outside its blends' own
+    animation: tall water and waterfalls where the tileset has them, and
+    grassland's cave/mine entrance parts."""
+    if tileset in TALL_WATER_BLENDS:
+        render_tall_water(quality, tileset=tileset, **kw)
+    if tileset in WATERFALL_BLENDS:
+        render_waterfall(quality, tileset=tileset, **kw)
+    if tileset == "grassland":
+        render_exit_parts(quality, **kw)
+
+
+def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT,
+                 noblack=False, noshadow=False):
     entries = blends_for(disc, tileset)
     seen = {e["blend"] for e in entries}
     entries = entries + [e for e in shared_blends(disc) if e["blend"] not in seen]
@@ -206,9 +306,9 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
     for i, e in enumerate(entries, 1):
         stop = frame_end_for(e)
         want = expected_frames(e) if stop is None else stop - e["frames"][0] + 1
-        cdir = colour_dir_for(e, quality)
+        cdir = colour_dir_for(e, quality, noblack, noshadow)
         rel = os.path.relpath(e["blend"], REPO)
-        if quality != "hd":
+        if quality != "hd" or noblack or noshadow:
             # Two blends render into directories with no `output*` component
             # (cave/outwatertiled, snow/out_props), so the quality rewrite
             # cannot separate them and an SD pass would overwrite the HD
@@ -230,10 +330,16 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
             print("   SKIP %s (%d frames)" % (rel, have), flush=True)
             continue
         print("   RENDER %s (%d frames, %s)" % (rel, want, quality), flush=True)
+        prepare = ""
+        if noblack:
+            prepare += "from payload_capture import strip_material\nstrip_material(%r)\n" % VOID_MATERIAL
+        if noshadow:
+            prepare += "from payload_capture import hide_shadow_catchers\nhide_shadow_catchers(s)\n"
         expr = ("import bpy,os,sys\n"
                 "sys.path.insert(0,%r)\n" % TOOLS +
                 "import resolve_textures; resolve_textures.resolve()\n"
                 "s=bpy.context.scene\n"
+                "%s"
                 "d=%d\n"
                 "assert s.render.resolution_x %% d == 0 and s.render.resolution_y %% d == 0, 'resolution not divisible by %%d' %% d\n"
                 "s.render.resolution_x//=d; s.render.resolution_y//=d\n"
@@ -243,7 +349,7 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
                 "s.render.filter_size/=d\n"
                 "s.render.filepath=%r\n"
                 "os.makedirs(%r, exist_ok=True)\n"
-                "bpy.ops.render.render(animation=True)") % (div, cdir + os.sep, cdir)
+                "bpy.ops.render.render(animation=True)") % (prepare, div, cdir + os.sep, cdir)
         if stop is not None:
             expr = expr.replace("bpy.ops.render.render(animation=True)",
                                 "s.frame_end=%d\nbpy.ops.render.render(animation=True)" % stop)
@@ -253,9 +359,8 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
         if proc.returncode != 0:
             print(proc.stdout[-1500:]); print(proc.stderr[-1500:])
             raise SystemExit("colour render failed for %s" % rel)
-    if tileset == "grassland":
-        render_waterfall(quality, force=force)
-    if quality != "hd":
+    render_appended(tileset, quality, noblack=noblack, force=force, noshadow=noshadow)
+    if quality != "hd" or noblack or noshadow:
         # The atlas is assembled by the log stage, which runs the script through
         # the quality rewrite. Running the original here would read the
         # full-resolution `output/` tree and write a full-resolution atlas over
@@ -273,18 +378,18 @@ def stage_colour(disc, tileset, force, quality=quality_mod.DEFAULT):
         raise SystemExit("createTilesheets.py failed for %s" % tileset)
 
 
-def payload_root(tileset, noblack=False, quality=quality_mod.DEFAULT):
+def payload_root(tileset, noblack=False, quality=quality_mod.DEFAULT, noshadow=False):
     return os.path.join(TILESETS, tileset,
-                        "payload_noblack" if noblack else "payload", quality)
+                        "payload" + quality_mod.render_suffix(noblack, noshadow), quality)
 
 
-def build_dir(tileset, noblack=False, quality=quality_mod.DEFAULT):
+def build_dir(tileset, noblack=False, quality=quality_mod.DEFAULT, noshadow=False):
     return os.path.join(TILESETS, tileset, "payload", quality,
-                        "_build_noblack" if noblack else "_build")
+                        "_build" + quality_mod.render_suffix(noblack, noshadow))
 
 
 def stage_capture(disc, tileset, needed_dirs, force, noblack=False, material=False,
-                  force_material=False, quality=quality_mod.DEFAULT):
+                  force_material=False, quality=quality_mod.DEFAULT, noshadow=False):
     """Capture payload for every blend whose colour frames the atlas consumes."""
     entries = [e for e in disc["entries"]
                if "error" not in e and not e.get("external") and e.get("camera")
@@ -297,11 +402,15 @@ def stage_capture(disc, tileset, needed_dirs, force, noblack=False, material=Fal
         anchor = GROUND_Z.get(key, 0.0)
         cmd = [blender(), "-b", e["blend"], "--python-exit-code", "1", "--python",
                os.path.join(TOOLS, "payload_capture.py"), "--",
-               "--out", payload_root(tileset, noblack, quality),
+               "--out", payload_root(tileset, noblack, quality, noshadow),
                "--resolution-divisor", str(quality_mod.divisor(quality)),
                "--quality", quality]
         if noblack:
-            cmd += ["--remove-material", VOID_MATERIAL, "--also-colour"]
+            cmd += ["--remove-material", VOID_MATERIAL]
+            if not noshadow:
+                cmd.append("--also-colour")
+        if noshadow:
+            cmd.append("--noshadow")
         if material:
             cmd += ["--material", "--ao-distance", repr(AO_DISTANCE),
                     "--ao-samples", str(AO_SAMPLES),
@@ -320,29 +429,29 @@ def stage_capture(disc, tileset, needed_dirs, force, noblack=False, material=Fal
         if proc.returncode != 0:
             print(proc.stdout[-1500:]); print(proc.stderr[-1500:])
             raise SystemExit("payload capture failed for %s" % e["blend"])
-    if tileset == "grassland":
-        if noblack:
-            render_waterfall(quality, noblack=True, force=force)
-        render_waterfall(quality, noblack=noblack, payload=True, force=force)
-        if material:
-            render_waterfall(quality, noblack=noblack, material=True,
-                             force=force or force_material)
+    if noblack and not noshadow:
+        render_appended(tileset, quality, noblack=True, force=force)
+    render_appended(tileset, quality, noblack=noblack, payload=True, force=force,
+                    noshadow=noshadow)
+    if material:
+        render_appended(tileset, quality, noblack=noblack, material=True,
+                        force=force or force_material, noshadow=noshadow)
 
 
-def stage_log(tileset, noblack=False, quality=quality_mod.DEFAULT):
+def stage_log(tileset, noblack=False, quality=quality_mod.DEFAULT, noshadow=False):
     sys.path.insert(0, TOOLS)
     import importlib, composite_log
     importlib.reload(composite_log)
-    bd = build_dir(tileset, noblack, quality)
+    bd = build_dir(tileset, noblack, quality, noshadow)
     os.makedirs(bd, exist_ok=True)
     out = os.path.join(bd, "composite_log.json")
     script = os.path.join(TILESETS, tileset, "createTilesheets.py")
     src_dir = quality_mod.output_dirname(quality)
     rewrite = ((os.sep + src_dir + os.sep,
-                os.sep + quality_mod.output_dirname(quality, True) + os.sep)
-               if noblack else None)
+                os.sep + quality_mod.output_dirname(quality, noblack, noshadow) + os.sep)
+               if noblack or noshadow else None)
     doc = composite_log.record(script, out, None, read_rewrite=rewrite,
-                               save_suffix="_noblack" if noblack else "",
+                               save_suffix=quality_mod.render_suffix(noblack, noshadow),
                                quality=quality)
     if doc["ops_without_source"]:
         raise SystemExit("%d composites have no source frame" % doc["ops_without_source"])
@@ -358,12 +467,12 @@ def stage_log(tileset, noblack=False, quality=quality_mod.DEFAULT):
     return doc
 
 
-def stage_composite(tileset, noblack=False, quality=quality_mod.DEFAULT):
-    bd = build_dir(tileset, noblack, quality)
+def stage_composite(tileset, noblack=False, quality=quality_mod.DEFAULT, noshadow=False):
+    bd = build_dir(tileset, noblack, quality, noshadow)
     cmd = [blender(), "-b", "--python-exit-code", "1", "--python",
            os.path.join(TOOLS, "payload_composite.py"), "--",
            "--log", os.path.join(bd, "composite_log.json"),
-           "--payload", payload_root(tileset, noblack, quality), "--out", bd]
+           "--payload", payload_root(tileset, noblack, quality, noshadow), "--out", bd]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     for l in proc.stdout.splitlines():
         if l.startswith(("===", "   ", "calibrations")):
@@ -373,14 +482,18 @@ def stage_composite(tileset, noblack=False, quality=quality_mod.DEFAULT):
         raise SystemExit("composite failed for %s" % tileset)
 
 
-def stage_material(tileset, noblack=False, quality=quality_mod.DEFAULT):
-    if tileset == "grassland":
-        render_waterfall(quality, noblack=noblack, material=True)
-    bd = build_dir(tileset, noblack, quality)
+def stage_material(tileset, noblack=False, quality=quality_mod.DEFAULT, noshadow=False):
+    if tileset in TALL_WATER_BLENDS:
+        render_tall_water(quality, tileset=tileset, noblack=noblack, material=True,
+                          noshadow=noshadow)
+    if tileset in WATERFALL_BLENDS:
+        render_waterfall(quality, tileset=tileset, noblack=noblack, material=True,
+                         noshadow=noshadow)
+    bd = build_dir(tileset, noblack, quality, noshadow)
     cmd = [blender(), "-b", "--python-exit-code", "1", "--python",
            os.path.join(TOOLS, "material_composite.py"), "--",
            "--log", os.path.join(bd, "composite_log.json"),
-           "--payload", payload_root(tileset, noblack, quality), "--out", bd]
+           "--payload", payload_root(tileset, noblack, quality, noshadow), "--out", bd]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     for l in proc.stdout.splitlines():
         if l.startswith(("===", "   ", "calibrations")):
@@ -390,9 +503,9 @@ def stage_material(tileset, noblack=False, quality=quality_mod.DEFAULT):
         raise SystemExit("material composite failed for %s" % tileset)
 
 
-def stage_encode(tileset, noblack=False, quality=quality_mod.DEFAULT):
+def stage_encode(tileset, noblack=False, quality=quality_mod.DEFAULT, noshadow=False):
     from PIL import Image
-    bd = build_dir(tileset, noblack, quality)
+    bd = build_dir(tileset, noblack, quality, noshadow)
     for raw in sorted(glob.glob(os.path.join(bd, "*.raw"))):
         stem = os.path.splitext(os.path.basename(raw))[0]
         meta = json.load(open(os.path.join(bd, stem + ".json")))
@@ -409,13 +522,15 @@ def stage_encode(tileset, noblack=False, quality=quality_mod.DEFAULT):
             print("   wrote %s  %dx%d  covered=%d  height=[%.3f, %.3f] m"
                   % (dest, w, h, meta["covered_texels"],
                      meta["height_min_m"], meta["height_max_m"]))
+    if noshadow:
+        return
     sys.path.insert(0, TOOLS)
     import publish_assets
     publish_assets.publish_tileset(tileset, quality=quality)
 
 
 def run(tileset, stages, force, disc, noblack=False, material=False,
-        force_material=False, quality=quality_mod.DEFAULT):
+        force_material=False, quality=quality_mod.DEFAULT, noshadow=False):
     print("=" * 72, flush=True)
     print("tileset: %s  [%s, 1/%d]" % (tileset, quality, quality_mod.divisor(quality)),
           flush=True)
@@ -423,26 +538,27 @@ def run(tileset, stages, force, disc, noblack=False, material=False,
     for s in stages:
         print("-- stage %s" % s, flush=True)
         if s == "colour":
-            stage_colour(disc, tileset, force, quality)
+            stage_colour(disc, tileset, force, quality, noblack=noblack and noshadow,
+                         noshadow=noshadow)
         elif s == "log":
-            if stage_log(tileset, noblack, quality) is None:
+            if stage_log(tileset, noblack, quality, noshadow) is None:
                 return
         elif s == "capture":
-            # Resolve the needed frames from the unstripped log: the _noblack
-            # trees do not exist yet on a first run.
-            probe = stage_log(tileset, False, quality)
+            # The legacy noblack build creates stripped colour frames during
+            # capture. Noshadow builds already have their final colour frames.
+            probe = stage_log(tileset, noblack and noshadow, quality, noshadow)
             if probe is None:
                 return
             needed = {quality_mod.base_output_dir(os.path.dirname(o["src"]))
                       for o in probe["ops"]}
             stage_capture(disc, tileset, needed, force, noblack, material,
-                          force_material, quality)
+                          force_material, quality, noshadow)
         elif s == "composite":
-            stage_composite(tileset, noblack, quality)
+            stage_composite(tileset, noblack, quality, noshadow)
         elif s == "material":
-            stage_material(tileset, noblack, quality)
+            stage_material(tileset, noblack, quality, noshadow)
         elif s == "encode":
-            stage_encode(tileset, noblack, quality)
+            stage_encode(tileset, noblack, quality, noshadow)
 
 
 def main():
@@ -451,12 +567,15 @@ def main():
     ap.add_argument("--stage", default="all",
                     choices=["all", "discover", "colour", "log", "capture",
                              "composite", "material", "encode"])
-    ap.add_argument("--colour-only", action="store_true")
+    ap.add_argument("--colour-only", action="store_true",
+                    help="run the colour stages without rendering height or material data")
     ap.add_argument("--material", action="store_true",
                     help="also render the AO + emission pass and emit a *_m atlas")
     ap.add_argument("--noblack", action="store_true",
                     help="also hide faces the sun never reaches, emitting a "
                          "*_noblack atlas and payload")
+    ap.add_argument("-noshadow", "--noshadow", action="store_true",
+                    help="omit ground shadow catchers while keeping shadows on the sprites")
     quality_mod.add_argument(ap)
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--refresh-discovery", action="store_true")
@@ -476,21 +595,22 @@ def main():
             print("%-12s %8d %8d  %s" % (t, len(es), f, os.path.join(t, ATLAS_DIR)))
         return
 
-    # noblack logs AFTER capture: the stripped colour frames the log must read
-    # are produced by the capture stage's --also-colour pass.
-    order = ["colour", "capture", "log", "composite", "encode"] if args.noblack else \
-            ["colour", "log", "capture", "composite", "encode"]
+    # Legacy noblack builds get stripped colour frames from capture. The
+    # noshadow colour stage renders them directly for colour-only previews.
+    first_passes = ["capture", "log"] if args.noblack and not args.noshadow else ["log", "capture"]
+    order = ["colour", *first_passes, "composite", "encode"]
     if args.material:
         order.insert(order.index("encode"), "material")
     if args.colour_only:
-        order = ["colour"]
+        order = ["colour", "log"] if args.noshadow else ["colour"]
     stages = order if args.stage == "all" else ([args.stage] if args.stage != "discover" else [])
     targets = names if args.tileset == "all" else [args.tileset]
     for t in targets:
         if t not in names:
             raise SystemExit("unknown tileset %r; have %s" % (t, ", ".join(names)))
         run(t, stages, args.force, disc, args.noblack,
-            args.material or args.force_material, args.force_material, args.quality)
+            args.material or args.force_material, args.force_material, args.quality,
+            args.noshadow)
 
 
 if __name__ == "__main__":

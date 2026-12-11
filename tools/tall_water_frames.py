@@ -1,10 +1,12 @@
-"""Render the water-darkened variant of grassland's tall walls.
+"""Render the water-darkened variant of a tileset's tall walls.
 
 Run under Blender:
     blender -b grassland_walls.blend --python tools/tall_water_frames.py -- \
         --quality sd [--payload] [--noblack] [--force]
 
-The blend is never saved.
+The blend is never saved. Also runs against snowplains_walls.blend, which has
+the same meshes and frame schedule with snow materials; WALL_MATERIALS says
+which materials and texture each blend uses.
 
 grassland_walls.blend already holds a full-height dry wall on frames 1-26 and
 two low water ledges on 27-78. The one combination it has no art for is a
@@ -31,6 +33,7 @@ import bpy
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quality as quality_mod  # noqa: E402
 import resolve_textures  # noqa: E402
+from payload_capture import hide_shadow_catchers  # noqa: E402
 
 WATERLINE_TOP = 1.2
 # Wetness is a hue shift, not a dimming. Measured over rock_diffuse_wet.png's
@@ -40,6 +43,18 @@ WATERLINE_TOP = 1.2
 # are those per-channel ratios, applied as a tint at z=0 fading to white at
 # WATERLINE_TOP.
 WET_TINT = (0.604, 0.671, 0.796, 1.0)
+# Snow's wet wall darkens less: per channel, snow_wall_diffuse_wet.jpg's
+# wettest band keeps 0.647/0.706/0.781 of snow_wall_diffuse.jpg where
+# grassland's keeps 0.343/0.437/0.624. Scaling grassland's tint by that
+# strength (t ** (ln snow / ln grass) per channel) gives snow's.
+SNOW_WET_TINT = (0.815, 0.846, 0.887, 1.0)
+# Per walls blend: the dry material on the full-height Wall* pieces, its wet
+# counterpart (copied so its mapping and tiling survive), the dry diffuse
+# image sampled in its place, and the tint at the waterline.
+WALL_MATERIALS = {
+    "grassland_walls": ("Rockface", "RockfaceWet", "rock_diffuse.png", WET_TINT),
+    "snowplains_walls": ("ice_rock", "ice_faceWet", "snow_wall_diffuse.jpg", SNOW_WET_TINT),
+}
 SOURCE_BASE = 1            # the blend's own full-height dry walls
 TILE_COUNT = 26
 FIRST_NEW_FRAME = 79       # appended after the blend's own 78
@@ -62,6 +77,7 @@ def parse_args():
                    help="material name fragments whose emission is flat shading, not glow")
     p.add_argument("--noblack", action="store_true",
                    help="strip the void filler, matching the _noblack tileset build")
+    p.add_argument("-noshadow", "--noshadow", action="store_true")
     return p.parse_args(argv)
 
 
@@ -131,7 +147,7 @@ def material_tree(scene, view_layer):
     return ng
 
 
-def waterline_material(wet):
+def waterline_material(wet, dry_image, tint_colour):
     """Dry rock detail, darkened toward the waterline by world Z.
 
     Crossfading the wet and dry images by height does not work, because the wet
@@ -150,8 +166,12 @@ def waterline_material(wet):
     nt = mat.node_tree
     tex = next(n for n in nt.nodes
                if n.type == 'TEX_IMAGE' and n.image and 'wet' in n.image.name.lower())
-    reroute = next(n for n in nt.nodes if n.type == 'REROUTE')
-    tex.image = bpy.data.images['rock_diffuse.png']
+    # Whatever the wet image fed (grassland: a reroute into the BSDF; snow: a
+    # Mix) now receives the tinted dry image instead.
+    targets = [link.to_socket for link in tex.outputs['Color'].links]
+    if not targets:
+        raise SystemExit("%s: wet diffuse image feeds nothing" % wet.name)
+    tex.image = bpy.data.images[dry_image]
     geo = nt.nodes.new('ShaderNodeNewGeometry')
     sep = nt.nodes.new('ShaderNodeSeparateXYZ')
     rng = nt.nodes.new('ShaderNodeMapRange')
@@ -163,7 +183,7 @@ def waterline_material(wet):
     tint = nt.nodes.new('ShaderNodeMix')
     tint.data_type = 'RGBA'
     tint.blend_type = 'MIX'
-    tint.inputs[6].default_value = WET_TINT
+    tint.inputs[6].default_value = tint_colour
     tint.inputs[7].default_value = (1.0, 1.0, 1.0, 1.0)
     mix = nt.nodes.new('ShaderNodeMix')
     mix.data_type = 'RGBA'
@@ -174,7 +194,8 @@ def waterline_material(wet):
     nt.links.new(rng.outputs['Result'], tint.inputs['Factor'])
     nt.links.new(tex.outputs['Color'], mix.inputs[6])
     nt.links.new(tint.outputs[2], mix.inputs[7])
-    nt.links.new(mix.outputs[2], reroute.inputs[0])
+    for socket in targets:
+        nt.links.new(mix.outputs[2], socket)
     return mat
 
 
@@ -214,6 +235,8 @@ def main():
     scene = bpy.data.scenes[0]
     view_layer = scene.view_layers[0]
     resolve_textures.resolve()
+    if args.noshadow:
+        hide_shadow_catchers(scene)
 
     div = quality_mod.divisor(args.quality)
     if div > 1:
@@ -226,19 +249,23 @@ def main():
     parts = base.split(os.sep)
     for i, p in enumerate(parts):
         if p == "output":
-            parts[i] = quality_mod.output_dirname(args.quality, args.noblack)
+            parts[i] = quality_mod.output_dirname(args.quality, args.noblack, args.noshadow)
     out_dir = os.sep.join(parts)
     os.makedirs(out_dir, exist_ok=True)
 
-    waterline = waterline_material(bpy.data.materials['RockfaceWet'])
+    key = os.path.splitext(os.path.basename(bpy.data.filepath))[0]
+    if key not in WALL_MATERIALS:
+        raise SystemExit("%s has no WALL_MATERIALS entry" % key)
+    dry_name, wet_name, dry_image, tint_colour = WALL_MATERIALS[key]
+    waterline = waterline_material(bpy.data.materials[wet_name], dry_image, tint_colour)
     swapped = 0
     for ob in bpy.data.objects:
         for slot in ob.material_slots:
-            if slot.material and slot.material.name == 'Rockface':
+            if slot.material and slot.material.name == dry_name:
                 slot.material = waterline
                 swapped += 1
     if not swapped:
-        raise SystemExit("no Rockface slots found - wrong blend?")
+        raise SystemExit("no %s slots found - wrong blend?" % dry_name)
     if args.noblack:
         strip_void(scene)
 

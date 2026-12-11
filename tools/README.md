@@ -391,6 +391,19 @@ normals and heights in the payload. Set by `VOID_MATERIAL` in
 — walls, walls_no_water, slopes and bridge — and nowhere else, so trees, rocks
 and plants are untouched by construction.
 
+### Grassland without ground shadow catchers
+
+```bash
+python3 tools/build_tileset_payload.py --tileset grassland --quality sd --noblack -noshadow --colour-only
+```
+
+`-noshadow` (also `--noshadow`) hides the ground shadow catchers during rendering
+and keeps shadows cast onto the sprites. The command above writes the terrain and water
+colour atlases with the `_noblack_noshadow.png` suffix under
+`art_src_hd/mod_data/core/images/tilesets/sd/`. A full build also writes matching
+height and, with `--material`, material maps under
+`art_src_hd/tilesets/grassland/payload/sd/_build_noblack_noshadow/`.
+
 Two approaches that do **not** work, both tried:
 
 - **Backface culling.** These are front-facing geometry that is merely unlit.

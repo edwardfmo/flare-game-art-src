@@ -55,8 +55,12 @@ def variant_suffix(quality):
     return "" if quality == "hd" else "_" + quality
 
 
-def output_dirname(quality, noblack=False):
-    return "output" + ("_noblack" if noblack else "") + variant_suffix(quality)
+def render_suffix(noblack=False, noshadow=False):
+    return ("_noblack" if noblack else "") + ("_noshadow" if noshadow else "")
+
+
+def output_dirname(quality, noblack=False, noshadow=False):
+    return "output" + render_suffix(noblack, noshadow) + variant_suffix(quality)
 
 
 def base_output_dir(path):

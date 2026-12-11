@@ -38,6 +38,30 @@ tileset_rows = 28
 # snowplains_walls.blend renders 78 frames: 26 dry, then two 26-frame water
 # states. Bounding the loops to it keeps any later appended frames out.
 walls_blend_frames = 78
+# The water sheet follows tileset_grassland_water row for row: the low water
+# ledges in rows 0-5, the straight waterfall family in row 8, the tall
+# water-darkened walls in rows 10-11, the diagonal waterfall family in row 12,
+# and the waterfalls' second phase in rows 13-14. Same coordinates, so the
+# TileSet reuses grassland's tile data for them.
+tileset_water_rows = 15
+tall_water_first_frame = walls_blend_frames   # walls/0079.png onwards
+tall_water_tiles = 26
+tall_water_row = 10
+# Flare tile ids: snow's own end at 748 across all four images, so the
+# appended water tiles start at the next free block.
+tall_water_tile_id = 752
+waterfall_row = 8
+waterfall_tile_id = tall_water_tile_id + tall_water_tiles
+waterfall_legacy_tiles = 12
+waterfall_diagonal_tiles = 16
+waterfall_diagonal_row = 12
+waterfall_phase2_tiles = 24
+waterfall_phase2_diagonal_row = 13
+waterfall_phase2_straight_row = 14
+waterfall_base_tiles = waterfall_legacy_tiles + waterfall_diagonal_tiles
+waterfall_bubble_animation_tiles = 8
+waterfall_tiles = (waterfall_base_tiles + waterfall_phase2_tiles
+                   + waterfall_bubble_animation_tiles)
 tileset_tiled_rows = 10
 tileset_tiled_water_rows = 4
 tileset_tiled_structures_rows = 4
@@ -63,7 +87,7 @@ tile_sheet = Image.new('RGBA', (tile_w * tileset_cols, tile_h * tileset_rows))
 
 tile_sheet_water_filename = mod_path + mod_image_path + "tileset_snowplains_water.png"
 print("Writing tile sheet file: " + tile_sheet_water_filename)
-tile_sheet_water = Image.new('RGBA', (tile_w * tileset_cols, tile_h * 8))
+tile_sheet_water = Image.new('RGBA', (tile_w * tileset_cols, tile_h * tileset_water_rows))
 
 tile_sheet_other_filename = mod_path + mod_image_path + "tileset_snowplains_other.png"
 print("Writing tile sheet file: " + tile_sheet_other_filename)
@@ -1477,6 +1501,143 @@ for i in range(0, len(tile_filenames)):
 
 # save the tilesheet files
 tile_sheet.save(tile_sheet_filename)
+# tall water-darkened walls - appended rows, rendered separately by
+# tools/tall_water_frames.py as walls/0079..0104.png so that adding them does
+# not re-render the 78 frames the blend already produces. They carry no water
+# surface of their own, so unlike the low ledges there is nothing to animate
+# and they need only one state.
+available_wall_frames = {
+    os.path.basename(filename) for filename in glob.glob(output_path + "walls/*.png")
+}
+tall_water_filenames = [
+    output_path + "walls/%04d.png" % frame
+    for frame in range(tall_water_first_frame + 1,
+                       tall_water_first_frame + tall_water_tiles + 1)
+]
+missing_tall_water_frames = [
+    os.path.basename(filename)
+    for filename in tall_water_filenames
+    if os.path.basename(filename) not in available_wall_frames
+]
+if missing_tall_water_frames:
+    raise SystemExit(
+        "snowplains water atlas is missing required tall-water frames: %s. "
+        "Run tools/tall_water_frames.py (normally via build_tileset_payload.py) "
+        "before assembling the atlas."
+        % ", ".join(missing_tall_water_frames)
+    )
+target_x = 0
+target_y = tile_h * tall_water_row
+tile_id = tall_water_tile_id
+for k in range(tall_water_tiles):
+    tile = Image.open(tall_water_filenames[k])
+    tile_sheet_water.alpha_composite(tile, (target_x, target_y))
+    tile_defs_water.append((tile_id, target_x, target_y, tile_w, tile_h,
+                            int(tile_w / 2), tile_floor_center_h))
+    tile_id += 1
+    target_x += tile_w
+    if target_x >= (tile_w * tileset_cols):
+        target_x = 0
+        target_y += tile_h
+
+# Dedicated full-height waterfall renders. The original 12 tiles stay in row 8
+# for compatibility; the four diagonal modules in four directions stay in row
+# 12. Phase two starts on the next row: the 16 diagonal tiles occupy row 13 and
+# the eight straight tiles occupy row 14. The bubble phases reuse the empty
+# right side of legacy row 8 and row 14. Keeping these separate from
+# water/*.png avoids extending the original 32-frame floor-water loop.
+tile_filenames = sorted(glob.glob(output_path + "waterfall/*.png"))
+if len(tile_filenames) >= waterfall_tiles:
+    tile_id = waterfall_tile_id
+    for k in range(waterfall_base_tiles):
+        if k < waterfall_legacy_tiles:
+            target_x = k * tile_w
+            target_y = tile_h * waterfall_row
+        else:
+            diagonal_index = k - waterfall_legacy_tiles
+            target_x = (diagonal_index % tileset_cols) * tile_w
+            target_y = tile_h * (
+                waterfall_diagonal_row + diagonal_index // tileset_cols
+            )
+        tile = Image.open(tile_filenames[k])
+        tile_sheet_water.alpha_composite(tile, (target_x, target_y))
+        anchor_y = (
+            tile_floor_center_h
+            if 8 <= k < waterfall_legacy_tiles
+            else tile_water_offset
+        )
+        tile_defs_water.append((tile_id, target_x, target_y, tile_w, tile_h,
+                                int(tile_w / 2), anchor_y))
+        tile_id += 1
+
+    # Renderer frames 29-36 are the straight top/repeat phase, followed by the
+    # 16 diagonal phase frames. Put the diagonals directly beneath their phase
+    # one row so Godot can address them with a simple animation separation.
+    phase2_start = waterfall_base_tiles
+    straight_phase2 = tile_filenames[phase2_start:phase2_start + 8]
+    diagonal_phase2 = tile_filenames[phase2_start + 8:phase2_start + 24]
+    bubble_phase2 = tile_filenames[phase2_start + 24:phase2_start + 28]
+    bubble_phase3 = tile_filenames[phase2_start + 28:phase2_start + 32]
+    for k, tile_filename in enumerate(diagonal_phase2):
+        target_x = k * tile_w
+        target_y = tile_h * waterfall_phase2_diagonal_row
+        tile_sheet_water.alpha_composite(Image.open(tile_filename),
+                                         (target_x, target_y))
+    for k, tile_filename in enumerate(straight_phase2):
+        target_x = k * tile_w
+        target_y = tile_h * waterfall_phase2_straight_row
+        tile_sheet_water.alpha_composite(Image.open(tile_filename),
+                                         (target_x, target_y))
+    for k, tile_filename in enumerate(bubble_phase2):
+        target_x = (12 + k) * tile_w
+        target_y = tile_h * waterfall_row
+        tile_sheet_water.alpha_composite(Image.open(tile_filename),
+                                         (target_x, target_y))
+    for k, tile_filename in enumerate(bubble_phase3):
+        target_x = (8 + k) * tile_w
+        target_y = tile_h * waterfall_phase2_straight_row
+        tile_sheet_water.alpha_composite(Image.open(tile_filename),
+                                         (target_x, target_y))
+
+    # The six water-carrying modules use two frames.
+    for k in range(8):
+        base_id = waterfall_tile_id + k
+        base_x = k * tile_w
+        base_y = tile_h * waterfall_row + tile_water_offset
+        phase_x = k * tile_w
+        phase_y = tile_h * waterfall_phase2_straight_row + tile_water_offset
+        anim_defs_water[base_id] = [
+            (base_x, base_y, water_anim_frame_time),
+            (phase_x, phase_y, water_anim_frame_time),
+        ]
+    # Foam uses three position-animated phases. The atlas layout mirrors the
+    # Godot TileSet's two-column animation grid: base, same-row phase two, then
+    # phase three beneath the base.
+    for k in range(4):
+        base_id = waterfall_tile_id + 8 + k
+        base_x = (8 + k) * tile_w
+        base_y = tile_h * waterfall_row + tile_floor_center_h
+        phase2_x = (12 + k) * tile_w
+        phase2_y = base_y
+        phase3_x = (8 + k) * tile_w
+        phase3_y = (tile_h * waterfall_phase2_straight_row
+                    + tile_floor_center_h)
+        anim_defs_water[base_id] = [
+            (base_x, base_y, water_anim_frame_time),
+            (phase2_x, phase2_y, water_anim_frame_time),
+            (phase3_x, phase3_y, water_anim_frame_time),
+        ]
+    for k in range(waterfall_diagonal_tiles):
+        base_id = waterfall_tile_id + waterfall_legacy_tiles + k
+        base_x = k * tile_w
+        base_y = tile_h * waterfall_diagonal_row + tile_water_offset
+        phase_x = k * tile_w
+        phase_y = tile_h * waterfall_phase2_diagonal_row + tile_water_offset
+        anim_defs_water[base_id] = [
+            (base_x, base_y, water_anim_frame_time),
+            (phase_x, phase_y, water_anim_frame_time),
+        ]
+
 tile_sheet_water.save(tile_sheet_water_filename)
 tile_sheet_other.save(tile_sheet_other_filename)
 tile_sheet_ice.save(tile_sheet_ice_filename)

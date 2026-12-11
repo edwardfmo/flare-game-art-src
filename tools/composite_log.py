@@ -34,7 +34,20 @@ _save_suffix = ""
 
 def _rw(path):
     if _read_rewrite and isinstance(path, str):
-        return path.replace(_read_rewrite[0], _read_rewrite[1])
+        old, new = _read_rewrite
+        # createTilesheets.py builds paths with literal forward slashes even
+        # on Windows, while stage_log historically supplied os.sep-delimited
+        # components. A plain replace therefore missed `/output_sd/`, and a
+        # `_noblack` atlas was silently assembled from the regular frames.
+        # Accept either separator without normalising the whole path (PIL and
+        # glob still receive exactly the spelling the caller otherwise used).
+        for source, target in (
+                (old, new),
+                (old.replace("\\", "/"), new.replace("\\", "/")),
+                (old.replace("/", "\\"), new.replace("/", "\\"))):
+            rewritten = path.replace(source, target)
+            if rewritten != path:
+                return rewritten
     return path
 
 ATLAS_DIR = os.path.join("mod_data", "core", "images", "tilesets")
