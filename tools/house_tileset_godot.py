@@ -8,8 +8,11 @@ mipmaps), the _h.meta.tres height sidecar, and adds or replaces one atlas
 source in Tiles/grassland_tileset.tres with one tile per kit piece.
 
 Every tile is size_in_atlas (2, 5) with texture_origin (0, 32): the cell's
-centre sits at (64, 112) of its 128 x 160 canvas. Wall tiles get a collision
-strip along the face they stand on, open where the door is.
+centre sits at (64, 112) of its 128 x 160 canvas. Wall, door and corner tiles
+collide over the half of the cell their face stands on, reaching up into the
+level above, and roof tiles over the part their slope covers (tables below):
+a house is solid, and its door leads nowhere until a map transition is placed
+on it.
 
 It also adds "house_block" on the sheet's first free cell: no art, and a
 collision polygon over the whole cell. The game's house builder puts it on
@@ -64,26 +67,49 @@ process/hdr_as_srgb=false
 detect_3d/compress_to=0
 """
 
-# Cell-local diamond: N (0,-16), E (32,0), S (0,16), W (-32,0). A strip a
-# quarter cell deep along each face; the game's +x cell axis is (32,-16) on
-# screen and +y is (32,16).
+# Cell-local diamond: N (0,-16), E (32,0), S (0,16), W (-32,0).
 W, S, E = (-32.0, 0.0), (0.0, 16.0), (32.0, 0.0)
-SW_IN = (8.0, -4.0)    # quarter cell along +x, into the house
-SE_IN = (-8.0, -4.0)   # quarter cell along -y, into the house
-DOOR_GAP = (0.24, 0.76)  # the door's span along its face
 
+# Collision as authored in the TileSet editor, point order included so a
+# reinstall leaves the tileset byte-identical. The game's navigation baker
+# turns every outline the same way, so the order does not matter to it.
+#
+# Walls cover the half of the cell their face stands on and reach 64 px up
+# into the level above; the corner where both faces meet covers both halves.
+WALL_COLLISION = {
+    "se": [(0, -48), (0, 16), (32, 0), (32, -64)],
+    "sw": [(-32, -64), (-32, 0), (0, 16), (0, -48)],
+    "sw+se": [(-32, -64), (-32, 0), (0, 16), (32, 0), (32, -64), (0, -48)],
+}
 
-def strip(a, b, inward, t0=0.0, t1=1.0):
-    p0 = (a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0)
-    p1 = (a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1)
-    return [p0, p1, (p1[0] + inward[0], p1[1] + inward[1]), (p0[0] + inward[0], p0[1] + inward[1])]
+# Roofs by (slope_faces, kind family): the slope's footprint in the cell.
+ROOF_COLLISION = {
+    ("se", "slope"): [(-32, -32), (0, 16), (32, 0), (0, -48)],
+    ("se", "gable"): [(-32, 0), (0, 16), (0, -16), (-32, -32)],
+    ("se", "ridge_odd"): [(-16, -8), (0, 16), (32, 0), (16, -24)],
+    ("se", "verge_back"): [(-32, 0), (0, 16), (0, -16)],
+    ("se", "verge_slope"): [(-32, -32), (-32, 0), (0, 16), (32, 0), (0, -48)],
+    ("se", "verge_ridge_odd"): [(-32, 0), (0, 16), (32, 0), (16, -24)],
+    ("sw", "slope"): [(-32, 0), (0, 16), (32, -32), (0, -48)],
+    ("sw", "gable"): [(0, -16), (0, 16), (32, 0), (32, -32)],
+    ("sw", "ridge_odd"): [(-32, 0), (0, 16), (16, -8), (-16, -24)],
+    ("sw", "verge_back"): [(0, -16), (0, 16), (32, 0)],
+    ("sw", "verge_slope"): [(-32, 0), (0, 16), (32, 0), (32, -32), (0, -48)],
+    ("sw", "verge_ridge_odd"): [(-32, 0), (0, 16), (32, 0), (-16, -24)],
+}
 
-
-def face_strips(face, door):
-    a, b, inward = (W, S, SW_IN) if face == "sw" else (S, E, SE_IN)
-    if door:
-        return [strip(a, b, inward, 0.0, DOOR_GAP[0]), strip(a, b, inward, DOOR_GAP[1], 1.0)]
-    return [strip(a, b, inward)]
+# Which family each roof kind takes its collision from.
+ROOF_FAMILY = {
+    "eave": "slope", "eave_ridge": "slope", "ridge": "slope", "slope": "slope",
+    "gable": "gable", "gable_under_back": "gable", "gable_under_front": "gable",
+    "gable_under_ridge": "gable",
+    "ridge_odd": "ridge_odd",
+    "verge_back": "verge_back", "verge_back_by_ridge": "verge_back",
+    "verge_back_eave": "verge_back", "verge_back_eave_by_ridge": "verge_back",
+    "verge_eave": "verge_slope", "verge_eave_ridge": "verge_slope",
+    "verge_ridge": "verge_slope", "verge_slope": "verge_slope",
+    "verge_ridge_odd": "verge_ridge_odd",
+}
 
 
 BLOCK_PIECE = "house_block"
@@ -111,11 +137,12 @@ def add_block_piece(manifest, sheet_path):
 def collision(name, meta):
     if meta.get("group") == "block":
         return [DIAMOND]
-    if meta.get("group") != "wall":
-        return []
-    if meta.get("face") == "sw+se":  # corner_s and its eave variants
-        return face_strips("sw", False) + face_strips("se", False)
-    return face_strips(meta["face"], meta.get("opening") == "door")
+    if meta.get("group") == "wall":
+        return [WALL_COLLISION[meta["face"]]]
+    if meta.get("group") == "roof":
+        family = ROOF_FAMILY[meta["kind"]]  # a new kind must be given a shape
+        return [ROOF_COLLISION[(meta["slope_faces"], family)]]
+    return []
 
 
 def fmt_points(points):

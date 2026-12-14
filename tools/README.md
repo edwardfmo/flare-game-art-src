@@ -428,7 +428,9 @@ by default OIIO un-premultiplies RGB by A on write, which silently destroys
 
 `house_tileset_godot.py` copies the sheets into the game and adds them to
 `Tiles/grassland_tileset.tres` as atlas source 4 (2 x 5 cells per tile,
-texture_origin (0, 32), collision strips on wall faces with the door left open).
+texture_origin (0, 32); walls, doors and corners collide over the half cell their
+face stands on, roofs over the part their slope covers, as authored in the TileSet
+editor).
 It also adds `house_block` on the sheet's first free cell: no art, collision
 over the whole cell. The game's house builder puts it on every footprint cell
 the visible walls don't cover, so the hidden back of a house is solid too.
