@@ -368,6 +368,71 @@ given the same frames, so the `_noblack` water sheet still has 10 rows and no
 tall water tiles. And the new tile ids start at `tileset_cols * 28`; nothing in
 TheGame references them yet.
 
+### Modular house kit
+
+```bash
+blender -b art_src_hd/tilesets/grassland/cabin.blend --python tools/house_kit_build.py
+blender -b art_src_hd/tilesets/grassland/house_kit.blend --python tools/house_parts.py [-- --only NAME,... --force]
+python tools/house_tileset_godot.py --game ../TheGame
+```
+
+`house_kit_build.py` generates `house_kit.blend` from the cabin's materials and
+lights: 67 one-cell pieces (log walls with plain/window/door, three corners,
+and two mirrored roof families with eaves, ridges, verges, gables). Every piece
+has its **base at z = 0**, so it stands on its own anywhere; building taller is
+the same pieces painted on higher layers. A storey is two layers, and a roof
+rises exactly one layer per cell, so every piece starts on a whole layer.
+
+Walls are hewn, faceted timbers after the cabin's own logs, ten per storey.
+SW (and NE) walls lay whole logs; SE (and NW) walls sit half a log higher, so
+the logs interlock at corners, and each storey starts and ends on half logs
+that close into one log when storeys stack. A log's cross-section where it
+crosses a cell edge depends only on its slot, so any pieces meet without a
+seam; everything between the edges varies, which gives interchangeable
+variants (`wall_<face>_<plain|window|door>_<a|b|c>`). Corner log ends stick out
+by random amounts.
+
+`house_layout.py` is the placement rule for an X by Y house (which piece in
+which cell and layer, including the variant pick), shared by the renderer and
+the reference for the game's builder. The game has a port of it
+(`Scripts/Map/House/house_layout.gd`); `python tools/house_layout.py
+<TheGame>/Test/Unit/Fixtures/house_layout_reference.json` rewrites the fixture
+its test checks the port against, so rerun it after changing the rules.
+
+Shadow variants: `*_eave` walls and corners (top storey under the eave) and
+`roof_*_gable_under_{front,back,ridge}` (the board fill right under a verge)
+have their base piece's geometry, but `house_parts.py` renders them staged in
+a house from `house_layout.shaded_contexts()`: the other pieces stand around
+them hidden from the camera but casting shadows, so the overhang shadow is
+baked in. The game cannot cast these itself; its runtime shadows come from
+terrain and upright sprite silhouettes.
+
+Gable boards: every verge and board fill of a gable column is also rendered in
+place with its neighbours visible (`house_layout.board_contexts()`). Its gable
+boards (found by a mask render of the boards' material) plus a 2 px rim take
+that render's colour and AO; coverage and heights stay the piece's own. So the
+shadow under the roof edge runs on across columns, and the pixels two tiles
+share at a seam carry the same blended colour in both, whichever one is drawn.
+Covered board pixels are fully opaque: every board edge is a seam inside a
+house, and a 2D TileMap would otherwise show the background through the
+anti-aliased edges as dotted lines. The back column next to an even-width
+ridge is shaded differently and has its own
+`roof_*_verge_back[_eave]_by_ridge` pieces.
+
+`house_parts.py` renders each piece (EEVEE colour + Position/Normal, Cycles
+AO), encodes `_h`/`_m` with `payload_codec`, and packs
+`assets/sd/tilesets/tileset_house_log{,_h,_m}.png` plus a JSON manifest of
+sheet cells. It writes PNGs through OpenImageIO with `oiio:UnassociatedAlpha`:
+by default OIIO un-premultiplies RGB by A on write, which silently destroys
+`_h`, whose A is the height low byte.
+
+`house_tileset_godot.py` copies the sheets into the game and adds them to
+`Tiles/grassland_tileset.tres` as atlas source 4 (2 x 5 cells per tile,
+texture_origin (0, 32), collision strips on wall faces with the door left open).
+It also adds `house_block` on the sheet's first free cell: no art, collision
+over the whole cell. The game's house builder puts it on every footprint cell
+the visible walls don't cover, so the hidden back of a house is solid too.
+
 ### The `_noblack` variant
 
 ```bash
